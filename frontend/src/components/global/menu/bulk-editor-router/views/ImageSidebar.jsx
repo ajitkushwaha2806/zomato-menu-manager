@@ -31,6 +31,8 @@ export default function ImageSidebar() {
     const [images, setImages] = useState([]);
     const [loading, setLoading] = useState(false);
     const [uploadStatuses, setUploadStatuses] = useState({}); // { [imageId]: 'uploading' | 'approved' | 'rejected' }
+    const [uploadErrors, setUploadErrors] = useState({}); // { [imageId]: string }
+    const [lastUploadError, setLastUploadError] = useState(null); // { itemName, message } | null
     const [page, setPage] = useState(1);
     const [hasMore, setHasMore] = useState(true);
     const [isLoadingMore, setIsLoadingMore] = useState(false);
@@ -189,15 +191,15 @@ export default function ImageSidebar() {
         if (!activeImageSearchItem || !fullImageUrl) return;
         const imgId = imageDoc._id || imageDoc.id || fullImageUrl;
 
-        // Flash approved checkmark on the sidebar thumbnail immediately
-        setUploadStatuses((prev) => ({ ...prev, [imgId]: "approved" }));
-        setTimeout(() => {
-            setUploadStatuses((prev) => {
-                const newMap = { ...prev };
-                delete newMap[imgId];
-                return newMap;
-            });
-        }, 1500);
+        // Clear any previous upload error when selecting an image
+        setLastUploadError(null);
+        setUploadStatuses((prev) => ({ ...prev, [imgId]: "uploading" }));
+        setUploadErrors((prev) => {
+            if (!prev[imgId]) return prev;
+            const next = { ...prev };
+            delete next[imgId];
+            return next;
+        });
 
         // Queue upload in background without blocking the UI
         queueImageUpload({
@@ -208,8 +210,30 @@ export default function ImageSidebar() {
             ticketId: activeImageSearchItem.ticketId,
             activePlatform,
             activeResId,
-            onError: () => {
+            onSuccess: () => {
+                setUploadStatuses((prev) => ({ ...prev, [imgId]: "approved" }));
+                setTimeout(() => {
+                    setUploadStatuses((prev) => {
+                        if (prev[imgId] !== "approved") return prev;
+                        const newMap = { ...prev };
+                        delete newMap[imgId];
+                        return newMap;
+                    });
+                }, 2000);
+            },
+            onError: (err, errorMsgFromQueue) => {
+                const apiMessage =
+                    errorMsgFromQueue ||
+                    err?.response?.data?.message ||
+                    err?.response?.data?.error ||
+                    err?.message ||
+                    "Upload failed";
                 setUploadStatuses((prev) => ({ ...prev, [imgId]: "rejected" }));
+                setUploadErrors((prev) => ({ ...prev, [imgId]: apiMessage }));
+                setLastUploadError({
+                    itemName: activeImageSearchItem.name,
+                    message: apiMessage,
+                });
             },
         });
 
@@ -332,6 +356,30 @@ export default function ImageSidebar() {
                 </div>
             </div>
 
+            {lastUploadError && (
+                <div className="mx-4 mt-3 rounded-xl border border-red-200 bg-red-50/95 px-3 py-2 text-xs text-red-800 flex items-start gap-2 shadow-sm">
+                    <XCircle className="h-4 w-4 shrink-0 text-red-600 mt-0.5" />
+                    <div className="flex-1 min-w-0">
+                        {lastUploadError.itemName && (
+                            <p className="font-semibold text-red-900 truncate">
+                                {lastUploadError.itemName}
+                            </p>
+                        )}
+                        <p className="text-[11px] leading-snug text-red-700 break-words">
+                            {lastUploadError.message}
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setLastUploadError(null)}
+                        className="shrink-0 text-red-400 hover:text-red-700 transition-colors cursor-pointer p-0.5"
+                        aria-label="Dismiss upload error"
+                    >
+                        <X className="h-3.5 w-3.5" />
+                    </button>
+                </div>
+            )}
+
             {/* Results Grid */}
             <div className="flex-1 overflow-y-auto p-4" onScroll={handleScroll}>
                 {loading ? (
@@ -368,6 +416,7 @@ export default function ImageSidebar() {
                                         img={img}
                                         index={index}
                                         uploadStatus={uploadStatuses[imgKey]}
+                                        uploadError={uploadErrors[imgKey]}
                                         onSelect={handleSelectImage}
                                     />
                                 );
@@ -397,7 +446,7 @@ export default function ImageSidebar() {
     );
 }
 
-function ImageResultCard({ img, index, uploadStatus, onSelect }) {
+function ImageResultCard({ img, index, uploadStatus, uploadError, onSelect }) {
     const candidates = useMemo(() => {
         const list = [
             img.thumb_url,
@@ -501,11 +550,15 @@ function ImageResultCard({ img, index, uploadStatus, onSelect }) {
 
                 {isRejectedThis && (
                     <div
-                        className="absolute inset-x-0 bottom-0 bg-red-600/95 text-white p-1.5 flex items-center justify-between gap-1 z-20 animate-in slide-in-from-bottom duration-200"
+                        title={uploadError || "Upload failed"}
+                        className="absolute inset-x-0 bottom-0 bg-red-600/95 text-white p-1.5 flex items-center justify-between gap-1.5 z-20 animate-in slide-in-from-bottom duration-200"
                         onClick={(e) => e.stopPropagation()}
                     >
-                        <span className="text-[10px] font-semibold flex items-center gap-1">
-                            <XCircle size={11} className="shrink-0 text-red-200" /> Failed
+                        <span className="text-[10px] font-medium leading-tight flex items-start gap-1 min-w-0 flex-1">
+                            <XCircle size={11} className="shrink-0 text-red-200 mt-0.5" />
+                            <span className="line-clamp-2 break-words">
+                                {uploadError || "Failed"}
+                            </span>
                         </span>
                         <button
                             type="button"
@@ -513,7 +566,7 @@ function ImageResultCard({ img, index, uploadStatus, onSelect }) {
                                 e.stopPropagation();
                                 onSelect(img);
                             }}
-                            className="bg-white hover:bg-neutral-100 active:scale-95 text-red-700 text-[10px] font-bold px-2 py-0.5 rounded shadow-sm flex items-center gap-1 transition-all cursor-pointer"
+                            className="shrink-0 bg-white hover:bg-neutral-100 active:scale-95 text-red-700 text-[10px] font-bold px-2 py-0.5 rounded shadow-sm flex items-center gap-1 transition-all cursor-pointer"
                         >
                             <RotateCw size={10} className="shrink-0" /> Retry
                         </button>

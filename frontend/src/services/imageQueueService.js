@@ -249,7 +249,7 @@ async function processNextJob() {
         );
 
         toast.error(`Failed to upload ${job.itemName}: ${errorMsg}`);
-        if (job.onError) job.onError(err);
+        if (job.onError) job.onError(err, errorMsg);
     } finally {
         isWorkerRunning = false;
         // Schedule next job with 200ms breathing room for network & session stability

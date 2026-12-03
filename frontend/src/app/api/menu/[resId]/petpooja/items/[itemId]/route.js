@@ -128,7 +128,7 @@ export async function PUT(req, { params }) {
                 const info = {
                     category_id: Number(bodyInfo.category_id || currentInfo.category_id || currentItem.category_id || currentItem.category?.id),
                     name: bodyInfo.name || currentInfo.name || currentItem.name || "",
-                    online_display_name: bodyInfo.online_display_name || currentInfo.online_display_name || currentItem.online_display_name || bodyInfo.name || currentInfo.name || currentItem.name || "",
+                    online_display_name: (bodyInfo.online_display_name ?? currentInfo.online_display_name ?? currentItem.online_display_name) || null,
                     short_name: bodyInfo.short_name || currentInfo.short_name || currentItem.short_name || "",
                     dietary: dietary,
                     price: Number(bodyInfo.price ?? currentInfo.price ?? currentItem.price ?? 0),

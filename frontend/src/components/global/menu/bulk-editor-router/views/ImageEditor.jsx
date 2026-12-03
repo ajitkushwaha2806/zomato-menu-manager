@@ -145,9 +145,15 @@ const ImageCard = ({ item, onClick, onDrop, isActive }) => {
                         />
                     </>
                 ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 text-muted-foreground/40 bg-zinc-50/50">
-                        <ImageIcon size={20} strokeWidth={1.5} />
-                        <span className="text-[10px] font-medium tracking-wide uppercase">No Image</span>
+                    <div className="w-full h-full p-2.5 bg-gradient-to-br from-slate-50 to-neutral-100/80 flex items-center justify-center">
+                        <div className="w-full h-full rounded-lg border border-dashed border-neutral-300/80 group-hover:border-primary/40 group-hover:bg-primary/[0.02] flex flex-col items-center justify-center gap-1.5 text-neutral-400 group-hover:text-primary/80 transition-colors">
+                            <div className="h-8 w-8 rounded-full bg-white shadow-2xs border border-neutral-200/70 flex items-center justify-center">
+                                <ImageIcon size={15} strokeWidth={1.75} />
+                            </div>
+                            <span className="text-[10px] font-semibold tracking-wide uppercase">
+                                Add Photo
+                            </span>
+                        </div>
                     </div>
                 )}
                 {/* Temporary Loading State for Auto Apply */}
@@ -175,11 +181,11 @@ const ImageCard = ({ item, onClick, onDrop, isActive }) => {
                 </div>
 
                 {item._parentCategoryName && (
-                    <p className="text-[10px] text-muted-foreground font-medium truncate flex items-center gap-1" title={`${item._parentCategoryName} → ${item._parentSubCategoryName}`}>
-                        <span className="bg-neutral-100 text-neutral-600 px-1.5 py-0.5 rounded">
+                    <p className="text-[10px] text-muted-foreground font-medium truncate flex items-center gap-1" title={item._parentSubCategoryName && item._parentSubCategoryName !== item._parentCategoryName ? `${item._parentCategoryName} → ${item._parentSubCategoryName}` : item._parentCategoryName}>
+                        <span className="bg-neutral-100 text-neutral-600 px-1.5 py-0.5 rounded truncate max-w-full">
                             {item._parentCategoryName}
                         </span>
-                        {item._parentSubCategoryName && (
+                        {item._parentSubCategoryName && item._parentSubCategoryName.trim().toLowerCase() !== item._parentCategoryName.trim().toLowerCase() && (
                             <>
                                 <span className="text-neutral-300">/</span>
                                 <span className="truncate">{item._parentSubCategoryName}</span>
@@ -1227,35 +1233,10 @@ export default function ImageEditor({ allItems, updateItem }) {
                 <div className="mx-auto space-y-4">
                     {/* Header Banner */}
                     <div className="flex flex-col gap-3 border-b border-neutral-200/70 pb-4 relative">
-                        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
                             <div className="min-w-0">
-                                <div className="flex items-center gap-2.5 flex-wrap">
-                                    <h2 className="text-lg sm:text-xl font-bold tracking-tight text-neutral-900">Image Editor</h2>
-                                    <div className="flex items-center gap-1 bg-neutral-100 p-0.5 rounded-lg border border-neutral-200/80 text-[11px] font-semibold">
-                                        <button
-                                            type="button"
-                                            onClick={() => setImageFilter("all")}
-                                            className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${imageFilter === "all" ? "bg-white text-neutral-900 shadow-xs" : "text-neutral-500 hover:text-neutral-800"}`}
-                                        >
-                                            All ({allItems.length})
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => setImageFilter("missing")}
-                                            className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${imageFilter === "missing" ? "bg-white text-amber-700 shadow-xs" : "text-neutral-500 hover:text-neutral-800"}`}
-                                        >
-                                            No Image ({missingCount})
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => setImageFilter("has_image")}
-                                            className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${imageFilter === "has_image" ? "bg-white text-emerald-700 shadow-xs" : "text-neutral-500 hover:text-neutral-800"}`}
-                                        >
-                                            With Image ({withImageCount})
-                                        </button>
-                                    </div>
-                                </div>
-                                <p className="text-xs text-muted-foreground mt-1">
+                                <h2 className="text-lg sm:text-xl font-bold tracking-tight text-neutral-900">Image Editor</h2>
+                                <p className="text-xs text-muted-foreground mt-0.5">
                                     Select an item to refine search options or instantly update assets via drag &amp; drop.
                                 </p>
                             </div>
@@ -1356,6 +1337,39 @@ export default function ImageEditor({ allItems, updateItem }) {
                                     <span>{removeConfirm ? 'Confirm?' : 'Remove All'}</span>
                                 </Button>
                             </div>
+                        </div>
+
+                        {/* Filter & Status Bar */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            <div className="inline-flex items-center gap-1 bg-neutral-100/90 p-1 rounded-xl border border-neutral-200/80 text-xs font-semibold">
+                                <button
+                                    type="button"
+                                    onClick={() => setImageFilter("all")}
+                                    className={`px-3 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${imageFilter === "all" ? "bg-white text-neutral-900 shadow-xs" : "text-neutral-500 hover:text-neutral-800"}`}
+                                >
+                                    <span>All</span>
+                                    <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${imageFilter === "all" ? "bg-neutral-100 text-neutral-700" : "bg-neutral-200/70 text-neutral-600"}`}>{allItems.length}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setImageFilter("missing")}
+                                    className={`px-3 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${imageFilter === "missing" ? "bg-white text-amber-800 shadow-xs" : "text-neutral-500 hover:text-neutral-800"}`}
+                                >
+                                    <span>No Image</span>
+                                    <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${imageFilter === "missing" ? "bg-amber-100 text-amber-800" : "bg-neutral-200/70 text-neutral-600"}`}>{missingCount}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setImageFilter("has_image")}
+                                    className={`px-3 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${imageFilter === "has_image" ? "bg-white text-emerald-800 shadow-xs" : "text-neutral-500 hover:text-neutral-800"}`}
+                                >
+                                    <span>With Image</span>
+                                    <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${imageFilter === "has_image" ? "bg-emerald-100 text-emerald-800" : "bg-neutral-200/70 text-neutral-600"}`}>{withImageCount}</span>
+                                </button>
+                            </div>
+                            <span className="text-[11px] text-neutral-400 hidden sm:inline">
+                                Click any card to search &bull; Drag &amp; drop to upload
+                            </span>
                         </div>
                         
                         {/* Progress Bar under the header */}
