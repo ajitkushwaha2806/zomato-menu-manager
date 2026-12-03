@@ -181,10 +181,6 @@ export function ProjectSwitcher() {
 
   const handleTabChange = (newTab) => {
     setActiveTab(newTab);
-    const tabOutlets = entities.filter(r => r.platform === newTab);
-    if (tabOutlets.length > 0 && activePlatform !== newTab) {
-      handleSelectRestaurant(tabOutlets[0]);
-    }
   };
 
   React.useEffect(() => {
@@ -238,12 +234,15 @@ export function ProjectSwitcher() {
   }, [entities, activeResId, activePlatform]);
 
   React.useEffect(() => {
-    if (!isLoading && entities.length) {
-      const savedResId = typeof window !== 'undefined' ? localStorage.getItem('22915132') : null;
+    if (!isLoading && entities.length && !activeResId) {
+      const savedResId = typeof window !== 'undefined' ? localStorage.getItem('activeResId') : null;
       const savedPlatform = typeof window !== 'undefined' ? (localStorage.getItem('activePlatform') || CookieStorage.getActivePlatform()) : null;
       let matchedEntity = null;
       if (savedResId && savedPlatform) {
-        matchedEntity = entities.find(e => String(e.id) === savedResId && e.platform === savedPlatform);
+        matchedEntity = entities.find(e => String(e.id) === String(savedResId) && e.platform === savedPlatform);
+      }
+      if (!matchedEntity && savedResId) {
+        matchedEntity = entities.find(e => String(e.id) === String(savedResId));
       }
       if (!matchedEntity) {
         const targetPlatform = savedPlatform || activePlatform || activeTab || 'zomato';
@@ -252,7 +251,8 @@ export function ProjectSwitcher() {
       if (!matchedEntity && entities.length > 0) {
         matchedEntity = entities[0];
       }
-      if (matchedEntity && (!activeResId || (savedPlatform && activePlatform !== savedPlatform))) {
+      if (matchedEntity) {
+        CookieStorage.setActivePlatform(matchedEntity.platform);
         setActiveResId({ id: matchedEntity.id, platform: matchedEntity.platform });
       }
     }

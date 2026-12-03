@@ -1,24 +1,12 @@
-import { useState, useRef, useEffect } from "react";
-import { Upload, X, Plus, Trash2, Calculator, Loader2, CheckCircle2, CheckSquare, Square, ChevronDown, ChevronRight, AlertTriangle, Copy, Clipboard } from "lucide-react";
+import { useState, useEffect } from "react";
+import { X, Plus, Trash2, Calculator, Loader2, CheckCircle2, CheckSquare, Square, ChevronDown, ChevronRight, AlertTriangle, Copy, Clipboard, Clock } from "lucide-react";
 import api from "@/lib/api/axios";
 import { useMenu } from "@/store/hooks/useMenu";
 import useNotification from "@/store/hooks/useNotification";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetFooter } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 
-export default function PriceEditor({ allItems, updateItem, menuData }) {
-    const [referenceFile, setReferenceFile] = useState(null);
-    const [referenceFileType, setReferenceFileType] = useState(null);
-    const [fileObj, setFileObj] = useState(null);
-    const fileInputRef = useRef(null);
-
-    const [aiJobId, setAiJobId] = useState(null);
-    const [aiJobStatus, setAiJobStatus] = useState(null);
-    const [aiJobProgress, setAiJobProgress] = useState(null);
-    const [isAiPreview, setIsAiPreview] = useState(false);
-    const [isStartingExtraction, setIsStartingExtraction] = useState(false);
-
-
+export default function PriceEditor({ allItems, updateItem }) {
     const { activeResId, activePlatform, getMenuByResId, queuePriceUpdates } = useMenu();
     const notification = useNotification();
 
@@ -34,6 +22,29 @@ export default function PriceEditor({ allItems, updateItem, menuData }) {
     const [previewAllItems, setPreviewAllItems] = useState([]);
     const [isPreviewMode, setIsPreviewMode] = useState(false);
     const [copiedVariants, setCopiedVariants] = useState(null);
+    const [showUnderReviewOnly, setShowUnderReviewOnly] = useState(false);
+
+    const isItemUnderReview = (item) => {
+        if (!item) return false;
+        const hasVariantReview = Array.isArray(item.variants) && item.variants.some(
+            (vg) => Array.isArray(vg.options) && vg.options.some((opt) => opt.priceUnderReview)
+        );
+        return Boolean(
+            item.priceUnderReview ||
+            hasVariantReview ||
+            item.onHold ||
+            (Array.isArray(item.holdComments) && item.holdComments.length > 0) ||
+            item.underReview ||
+            item.isUnderReview ||
+            item.reviewStatus === "under_review" ||
+            item.reviewStatus === "pending" ||
+            item.status === "under_review" ||
+            item.status === "pending_approval"
+        );
+    };
+
+    const underReviewItems = (allItems || []).filter(isItemUnderReview);
+    const displayedItems = showUnderReviewOnly ? underReviewItems : (allItems || []);
 
     const toggleExpand = (catId) => {
         const newExpanded = new Set(expandedCategories);
@@ -174,31 +185,13 @@ export default function PriceEditor({ allItems, updateItem, menuData }) {
         const interceptSave = async (e) => {
             e.preventDefault();
             e.stopPropagation();
-            if (isAiPreview && aiJobId) {
-                try {
-                    const { data } = await api.post(`/api/backend/menu/price-update/${aiJobId}/apply`);
-                    notification.success(data.message || "Prices updated!", { duration: 5000 });
-                    setIsPreviewMode(false);
-                    setIsAiPreview(false);
-                    setPreviewAllItems([]);
-                    setAiJobId(null);
-                    localStorage.removeItem(`zomato_ai_job_id_${activeResId}`);
-                    setAiJobStatus(null);
-                    setAiJobProgress(null);
-                    getMenuByResId({ resId: activeResId, platform: activePlatform });
-                } catch (err) {
-                    notification.error(err?.response?.data?.detail || "Failed to apply AI changes", { duration: 5000 });
-                }
-            } else {
-                submitBulkUpdate(false);
-            }
+            submitBulkUpdate(false);
         };
 
         // Use capture phase to intercept before the normal onClick fires
         globalSaveBtn.addEventListener("click", interceptSave, { capture: true });
         
         // Also add a visual hint to the global button
-        const originalText = globalSaveBtn.innerHTML;
         const originalClasses = globalSaveBtn.className;
         
         globalSaveBtn.className = originalClasses.replace("bg-primary", "bg-green-600 hover:bg-green-700");
@@ -207,130 +200,7 @@ export default function PriceEditor({ allItems, updateItem, menuData }) {
             globalSaveBtn.removeEventListener("click", interceptSave, { capture: true });
             globalSaveBtn.className = originalClasses;
         };
-    }, [isPreviewMode, isAiPreview, aiJobId, previewAllItems, roundMode, targetSelection, bulkMode, bulkAction, bulkValue, selectedItems]);
-
-    // Polling for AI Job
-    useEffect(() => {
-        if (!aiJobId || isAiPreview) return;
-        let interval = setInterval(async () => {
-            try {
-                const { data } = await api.get(`/api/backend/menu/price-update/${aiJobId}`);
-                if (data.data) {
-                    setAiJobStatus(data.data.status);
-                    if (data.data.progress !== undefined) {
-                        setAiJobProgress({
-                            value: data.data.progress || 0,
-                            step: data.data.step || "Processing..."
-                        });
-                    }
-                    
-                    if (data.data.status === "failed") {
-                        notification.error("AI Price Extraction failed.", { duration: 5000 });
-                        setAiJobId(null);
-                        localStorage.removeItem(`zomato_ai_job_id_${activeResId}`);
-                        setAiJobProgress(null);
-                        clearInterval(interval);
-                    } else if (data.data.status === "pending_approval") {
-                        clearInterval(interval);
-                        // Construct previewAllItems from proposed_changes
-                        const changes = data.data.proposed_changes || [];
-                        if (changes.length === 0) {
-                            notification.info("No price changes found in the document.", { duration: 5000 });
-                            setAiJobId(null);
-                            localStorage.removeItem(`zomato_ai_job_id_${activeResId}`);
-                            return;
-                        }
-                        
-                        // Deep clone allItems
-                        const newPreviewItems = JSON.parse(JSON.stringify(allItems));
-                        changes.forEach(change => {
-                            const item = newPreviewItems.find(i => i.id === change.item_id);
-                            if (item) {
-                                if (change.variant_name) {
-                                    item.variants?.forEach(v => {
-                                        v.options?.forEach(o => {
-                                            if (o.name === change.variant_name || o.option_name === change.variant_name) {
-                                                o.price = Number(change.new_price);
-                                            }
-                                        });
-                                    });
-                                } else {
-                                    item.base_price = Number(change.new_price);
-                                }
-                            }
-                        });
-                        setPreviewAllItems(newPreviewItems);
-                        setIsAiPreview(true);
-                        setIsPreviewMode(true);
-                        notification.success(`Found ${changes.length} price updates! Review and save.`, { duration: 5000 });
-                    }
-                }
-            } catch (err) {
-                console.error(err);
-            }
-        }, 3000);
-        
-        return () => clearInterval(interval);
-    }, [aiJobId, isAiPreview, allItems]);
-
-    const handleFileChange = (e) => {
-        const file = e.target.files[0];
-        if (file) {
-            setFileObj(file);
-            const url = URL.createObjectURL(file);
-            setReferenceFile(url);
-            setReferenceFileType(file.type);
-        }
-    };
-
-    const removeFile = () => {
-        setReferenceFile(null);
-        setReferenceFileType(null);
-        setFileObj(null);
-        setAiJobId(null);
-        localStorage.removeItem(`zomato_ai_job_id_${activeResId}`);
-        setAiJobStatus(null);
-        setAiJobProgress(null);
-        if (fileInputRef.current) fileInputRef.current.value = "";
-    };
-
-    const startAiExtraction = async () => {
-        if (!fileObj || isStartingExtraction) return;
-        setIsStartingExtraction(true);
-        try {
-            const formData = new FormData();
-            formData.append("restaurant_id", activeResId);
-            formData.append("platform", activePlatform);
-            formData.append("files", fileObj);
-            formData.append("existing_menu", JSON.stringify(menuData || []));
-
-            const { data } = await api.post("/api/backend/menu/price-update/upload", formData, {
-                headers: { "Content-Type": "multipart/form-data" }
-            });
-            
-            if (data.success && data.data?.job_id) {
-                const newJobId = data.data.job_id;
-                setAiJobId(newJobId);
-                setAiJobStatus("queued");
-                localStorage.setItem(`zomato_ai_job_id_${activeResId}`, newJobId);
-                notification.success("Started AI price extraction...", { duration: 3000 });
-            }
-        } catch (err) {
-            notification.error("Failed to start AI extraction.", { duration: 5000 });
-        } finally {
-            setIsStartingExtraction(false);
-        }
-    };
-
-    // Recover job ID on mount
-    useEffect(() => {
-        if (activeResId && !aiJobId) {
-            const savedJobId = localStorage.getItem(`zomato_ai_job_id_${activeResId}`);
-            if (savedJobId) {
-                setAiJobId(savedJobId);
-            }
-        }
-    }, [activeResId, aiJobId]);
+    }, [isPreviewMode, previewAllItems, roundMode, targetSelection, bulkMode, bulkAction, bulkValue, selectedItems]);
 
     const handleKeyDown = (e) => {
         if (e.key === "Enter") {
@@ -449,61 +319,7 @@ export default function PriceEditor({ allItems, updateItem, menuData }) {
 
     return (
         <div className="flex h-full bg-gray-50/30 w-full overflow-hidden">
-            <div className={`transition-all duration-300 border-r border-gray-200 bg-gray-100 flex flex-col ${referenceFile ? 'w-1/2' : 'w-0 hidden'}`}>
-                {referenceFile && (
-                    <div className="flex-1 flex flex-col min-h-0">
-                        <div className="p-3 border-b bg-white flex justify-between items-center shrink-0 shadow-sm z-10">
-                            <div className="flex items-center gap-3">
-                                <span className="text-sm font-bold text-gray-700">Reference Menu</span>
-                                {aiJobId ? (
-                                    <div className="flex items-center gap-3">
-                                        <div className="flex items-center gap-2 text-xs font-semibold px-2 py-1 bg-blue-50 text-blue-700 rounded-md border border-blue-200">
-                                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                            {aiJobStatus === 'processing' ? 'Extracting Prices...' : 'Waiting in Queue...'}
-                                        </div>
-                                        {aiJobProgress && (
-                                            <div className="flex items-center gap-2">
-                                                <span className="text-xs text-gray-500 font-medium">{aiJobProgress.step}</span>
-                                                <div className="w-24 bg-gray-200 rounded-full h-1.5 overflow-hidden flex">
-                                                    <div className="bg-blue-600 h-full transition-all duration-300" style={{ width: `${aiJobProgress.value}%` }} />
-                                                </div>
-                                                <span className="text-xs font-bold text-gray-700">{aiJobProgress.value}%</span>
-                                            </div>
-                                        )}
-                                    </div>
-                                ) : (
-                                    <button 
-                                        onClick={startAiExtraction}
-                                        disabled={isPreviewMode || isStartingExtraction}
-                                        className="text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 px-3 py-1.5 rounded-md shadow-sm transition-colors flex items-center gap-1.5 disabled:opacity-50"
-                                    >
-                                        {isStartingExtraction ? (
-                                            <>
-                                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                                Starting...
-                                            </>
-                                        ) : (
-                                            "Extract Prices with AI"
-                                        )}
-                                    </button>
-                                )}
-                            </div>
-                            <button onClick={removeFile} className="p-1.5 hover:bg-gray-100 rounded-md text-gray-500 transition-colors">
-                                <X size={16} />
-                            </button>
-                        </div>
-                        <div className="flex-1 overflow-auto relative bg-[#525659]">
-                            {referenceFileType?.includes('pdf') ? (
-                                <iframe src={`${referenceFile}#toolbar=0`} className="w-full h-full border-0" title="PDF Reference" />
-                            ) : (
-                                <img src={referenceFile} alt="Reference" className="max-w-full h-auto object-contain mx-auto" />
-                            )}
-                        </div>
-                    </div>
-                )}
-            </div>
-
-            <div className={`flex-1 min-w-0 min-h-0 overflow-y-auto p-4 ${referenceFile ? '' : 'w-full'}`}>
+            <div className="flex-1 min-w-0 min-h-0 overflow-y-auto p-4 w-full">
                 <div className="space-y-4">
                     <div className="flex justify-between items-end border-b pb-2">
                         <h2 className="text-lg font-bold text-gray-800">{isPreviewMode ? "Preview Price Changes" : "Price Editor"}</h2>
@@ -520,7 +336,6 @@ export default function PriceEditor({ allItems, updateItem, menuData }) {
                                         <button
                                         onClick={() => {
                                             setIsPreviewMode(false);
-                                            setIsAiPreview(false);
                                         }}
                                         className="text-sm font-semibold text-gray-600 hover:text-gray-900 px-4 py-1.5 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors bg-white shadow-sm"
                                     >
@@ -535,32 +350,50 @@ export default function PriceEditor({ allItems, updateItem, menuData }) {
                                     >
                                         <Calculator size={16} /> Bulk Update Prices
                                     </button>
-                                    {/* {activePlatform === 'SWIGGY' && ( */}
+                                    {(activePlatform === "swiggy" || activePlatform === "ownly") && (
                                         <button
                                             onClick={() => {
                                                 queuePriceUpdates();
-                                                notification.success("Swiggy price updates queued successfully!", { duration: 3000 });
+                                                notification.success(`${activePlatform === "ownly" ? "Ownly" : "Swiggy"} price updates queued successfully!`, { duration: 3000 });
                                             }}
                                             className="flex items-center gap-2 text-sm bg-blue-50 text-blue-600 border border-blue-200 px-3 py-1.5 rounded-lg hover:bg-blue-100 font-semibold shadow-sm transition-colors"
                                         >
                                             <CheckSquare size={16} /> Queue Prices
                                         </button>
-                                    {/* )} */}
-                                    {!referenceFile && (
-                                        <div>
-                                            <input type="file" ref={fileInputRef} onChange={handleFileChange} accept="image/*,application/pdf" className="hidden" />
-                                            <button
-                                                onClick={() => fileInputRef.current?.click()}
-                                                className="flex items-center gap-2 text-sm bg-white border border-gray-300 px-3 py-1.5 rounded-lg hover:bg-gray-50 font-semibold text-gray-700 shadow-sm transition-colors"
-                                            >
-                                                <Upload size={16} /> Open File (Img/PDF)
-                                            </button>
-                                        </div>
                                     )}
                                 </>
                             )}
                         </div>
                     </div>
+
+                    {underReviewItems.length > 0 && (
+                        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-amber-950 shadow-xs">
+                            <div className="flex items-center gap-2.5">
+                                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-100 text-amber-700 border border-amber-200">
+                                    <Clock className="h-4 w-4" />
+                                </div>
+                                <div>
+                                    <p className="text-xs font-bold text-amber-900">
+                                        {underReviewItems.length} {underReviewItems.length === 1 ? "item is" : "items are"} currently Under Review
+                                    </p>
+                                    <p className="text-[11px] text-amber-800/90">
+                                        These prices or items are pending platform moderation/review and are highlighted below.
+                                    </p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowUnderReviewOnly((prev) => !prev)}
+                                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                                    showUnderReviewOnly
+                                        ? "bg-amber-600 text-white border-amber-700 hover:bg-amber-700"
+                                        : "bg-white text-amber-900 border-amber-300 hover:bg-amber-100"
+                                }`}
+                            >
+                                {showUnderReviewOnly ? "Show All Items" : `Filter Under Review (${underReviewItems.length})`}
+                            </button>
+                        </div>
+                    )}
 
                     <div className="bg-white border rounded-xl shadow-sm overflow-hidden">
                             <table className="w-full text-left text-sm">
@@ -572,13 +405,41 @@ export default function PriceEditor({ allItems, updateItem, menuData }) {
                                 </tr>
                             </thead>
                             <tbody className="divide-y">
-                                {allItems.map((item, index) => (
-                                    <tr key={item._uniqueKey || `${item.id}-${index}`} className="hover:bg-gray-50/50">
+                                {displayedItems.map((item, index) => {
+                                    const underReview = isItemUnderReview(item);
+                                    const isPriceUnderReview = Boolean(
+                                        item.priceUnderReview ||
+                                        (Array.isArray(item.variants) && item.variants.some(
+                                            (vg) => Array.isArray(vg.options) && vg.options.some((opt) => opt.priceUnderReview)
+                                        ))
+                                    );
+                                    const reviewNotes = Array.from(new Set([
+                                        ...(Array.isArray(item.holdComments) ? item.holdComments : []),
+                                        ...(Array.isArray(item.priceReviewComments) ? item.priceReviewComments : []),
+                                    ].filter(Boolean)));
+                                    return (
+                                    <tr
+                                        key={item._uniqueKey || `${item.id}-${index}`}
+                                        className={underReview ? "bg-amber-50/40 hover:bg-amber-50/70 border-l-4 border-l-amber-500" : "hover:bg-gray-50/50"}
+                                    >
                                         <td className="p-3 font-medium text-gray-900 align-top">
-                                            {item.name || "Unnamed Item"}
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <span>{item.name || "Unnamed Item"}</span>
+                                                {underReview && (
+                                                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 border border-amber-300 shrink-0">
+                                                        <Clock className="h-3 w-3 text-amber-600" />
+                                                        Under Review
+                                                    </span>
+                                                )}
+                                            </div>
                                             <div className="text-[10px] text-gray-400 font-normal mt-0.5">
                                                 {item._parentCategoryName} &gt; {item._parentSubCategoryName}
                                             </div>
+                                            {underReview && reviewNotes.length > 0 && (
+                                                <div className="mt-1.5 rounded-md bg-amber-100/70 border border-amber-200 px-2 py-1 text-[11px] text-amber-900 font-medium leading-snug">
+                                                    {reviewNotes.join(" • ")}
+                                                </div>
+                                            )}
                                         </td>
                                         <td className="p-3 align-top">
                                             {(() => {
@@ -599,14 +460,30 @@ export default function PriceEditor({ allItems, updateItem, menuData }) {
                                                 }
 
                                                 return (
-                                                    <input
-                                                        type="number"
-                                                        value={item.base_price ?? ""}
-                                                        onChange={(e) => updateItem({ itemId: item.id, updates: { base_price: e.target.value === "" ? "" : Number(e.target.value) } })}
-                                                        onKeyDown={handleKeyDown}
-                                                        className="price-input-field w-24 border rounded-md px-2 py-1 outline-none focus:border-primary text-sm font-semibold bg-white shadow-sm"
-                                                        placeholder="0"
-                                                    />
+                                                    <div className="flex flex-col gap-1">
+                                                        <input
+                                                            type="number"
+                                                            value={item.base_price ?? ""}
+                                                            onChange={(e) => updateItem({ itemId: item.id, updates: { base_price: e.target.value === "" ? "" : Number(e.target.value) } })}
+                                                            onKeyDown={handleKeyDown}
+                                                            className={`price-input-field w-24 border rounded-md px-2 py-1 outline-none focus:border-primary text-sm font-semibold shadow-sm ${
+                                                                isPriceUnderReview ? "border-amber-300 bg-amber-50/40 text-amber-950" : "bg-white"
+                                                            }`}
+                                                            placeholder="0"
+                                                        />
+                                                        {isPriceUnderReview && (
+                                                            <div className="flex flex-col gap-0.5">
+                                                                <span className="text-[10px] font-semibold text-amber-700 flex items-center gap-1">
+                                                                    <AlertTriangle className="h-2.5 w-2.5 shrink-0" /> Price under review
+                                                                </span>
+                                                                {item.approved_price !== undefined && item.approved_price !== item.base_price && (
+                                                                    <span className="text-[10px] text-gray-500">
+                                                                        Live: ₹{item.approved_price}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        )}
+                                                    </div>
                                                 );
                                             })()}
                                         </td>
@@ -679,7 +556,23 @@ export default function PriceEditor({ allItems, updateItem, menuData }) {
                                                             </div>
                                                             <div className="flex flex-wrap gap-2">
                                                                 {(group.options || []).map((opt, oIdx) => (
-                                                                    <div key={oIdx} className="flex items-center text-xs bg-white rounded border border-gray-200 overflow-hidden shadow-sm focus-within:border-primary">
+                                                                    <div
+                                                                        key={oIdx}
+                                                                        className={`flex items-center text-xs rounded border overflow-hidden shadow-sm focus-within:border-primary ${
+                                                                            opt.priceUnderReview
+                                                                                ? "border-amber-300 bg-amber-50/40 ring-1 ring-amber-200"
+                                                                                : "bg-white border-gray-200"
+                                                                        }`}
+                                                                    >
+                                                                        {opt.priceUnderReview && (
+                                                                            <span
+                                                                                className="px-1.5 py-1.5 bg-amber-100 text-amber-800 border-r border-amber-200 text-[9px] font-bold flex items-center gap-0.5 shrink-0"
+                                                                                title={opt.approved_price !== undefined ? `Under review (Live: ₹${opt.approved_price})` : "Price under review"}
+                                                                            >
+                                                                                <Clock className="h-2.5 w-2.5 text-amber-600" />
+                                                                                Review
+                                                                            </span>
+                                                                        )}
                                                                         <input
                                                                             type="text"
                                                                             value={opt.option_name || ""}
@@ -749,7 +642,8 @@ export default function PriceEditor({ allItems, updateItem, menuData }) {
                                             )}
                                         </td>
                                     </tr>
-                                ))}
+                                    );
+                                })}
                             </tbody>
                         </table>
                     </div>

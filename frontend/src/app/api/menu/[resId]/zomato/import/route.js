@@ -10,13 +10,36 @@ export const dynamic = "force-dynamic";
 // -------------------------------------------------------------
 // Helpers for Partner Portal Menu Import (when pageUrl is not provided)
 // -------------------------------------------------------------
-const getDeliveryPrice = (variantPrices = []) => {
+const getDeliveryPriceInfo = (variantPrices = [], variantPriceModeration = {}) => {
     const match =
         variantPrices.find(
             (p) => p?.service?.toLowerCase() === "delivery"
         ) || variantPrices[0];
 
-    return match?.price ?? match?.basePrice ?? 0;
+    const approvedPrice = match?.price ?? match?.basePrice ?? 0;
+    const priceId = match?.id ? String(match.id) : "";
+    const mod = priceId ? variantPriceModeration?.[priceId] : null;
+    const modStatus = String(mod?.status || "").toUpperCase();
+    const isUnderReview = Boolean(
+        mod &&
+        (modStatus === "STATUS_IN_REVIEW" || modStatus === "IN_REVIEW" || modStatus === "PENDING") &&
+        typeof mod.price === "number"
+    );
+    const reviewComments = Array.isArray(mod?.rejectionDetails?.comments)
+        ? mod.rejectionDetails.comments.map((c) => String(c || "").trim()).filter(Boolean)
+        : [];
+
+    return {
+        price: isUnderReview ? mod.price : approvedPrice,
+        approvedPrice,
+        priceUnderReview: isUnderReview,
+        reviewStatus: mod?.status || null,
+        reviewComments,
+    };
+};
+
+const getDeliveryPrice = (variantPrices = [], variantPriceModeration = {}) => {
+    return getDeliveryPriceInfo(variantPrices, variantPriceModeration).price;
 };
 
 const buildCatalogueLookup = (catalogueWrappers = []) => {
@@ -30,9 +53,9 @@ const buildCatalogueLookup = (catalogueWrappers = []) => {
     return map;
 };
 
-const getBasePrice = (variantWrappers = []) => {
+const getBasePrice = (variantWrappers = [], variantPriceModeration = {}) => {
     const prices = variantWrappers
-        .map((vw) => getDeliveryPrice(vw?.variantPrices))
+        .map((vw) => getDeliveryPrice(vw?.variantPrices, variantPriceModeration))
         .filter((p) => typeof p === "number" && p > 0);
 
     if (prices.length === 0) {
@@ -42,7 +65,7 @@ const getBasePrice = (variantWrappers = []) => {
     return Math.min(...prices);
 };
 
-const parsePartnerPortalVariants = (catalogueWrapper) => {
+const parsePartnerPortalVariants = (catalogueWrapper, variantPriceModeration = {}) => {
     const propertyWrappers = catalogueWrapper?.cataloguePropertyWrappers || [];
     const variantWrappers = catalogueWrapper?.variantWrappers || [];
 
@@ -51,13 +74,17 @@ const parsePartnerPortalVariants = (catalogueWrapper) => {
 
     variantWrappers.forEach((variantWrapper) => {
         const variantId = variantWrapper?.variant?.variantId || "";
-        const price = getDeliveryPrice(variantWrapper?.variantPrices);
+        const priceInfo = getDeliveryPriceInfo(variantWrapper?.variantPrices, variantPriceModeration);
 
         (variantWrapper?.variantPropertyValues || []).forEach((vpv) => {
             if (vpv?.propertyValueId) {
                 propertyValueToVariant.set(vpv.propertyValueId, {
                     variantId,
-                    price,
+                    price: priceInfo.price,
+                    approved_price: priceInfo.approvedPrice,
+                    priceUnderReview: priceInfo.priceUnderReview,
+                    priceReviewStatus: priceInfo.reviewStatus,
+                    priceReviewComments: priceInfo.reviewComments,
                 });
             }
         });
@@ -88,6 +115,12 @@ const parsePartnerPortalVariants = (catalogueWrapper) => {
                             option_id: value?.propertyValueId || "",
                             variant_id: matched?.variantId || "",
                             price: matched?.price || 0,
+                            ...(matched?.priceUnderReview ? {
+                                approved_price: matched.approved_price,
+                                priceUnderReview: true,
+                                priceReviewStatus: matched.priceReviewStatus,
+                                priceReviewComments: matched.priceReviewComments,
+                            } : {}),
                         };
                     })
                     .sort((a, b) => a.price - b.price)
@@ -100,15 +133,16 @@ const parsePartnerPortalVariants = (catalogueWrapper) => {
         .filter(Boolean);
 };
 
-const buildPartnerPortalItem = (catalogueWrapper, onHoldItems = {}) => {
+const buildPartnerPortalItem = (catalogueWrapper, onHoldItems = {}, variantPriceModeration = {}) => {
     const catalogue = catalogueWrapper?.catalogue || {};
     const tags = catalogueWrapper?.catalogueTags || [];
-    let base_price = getBasePrice(catalogueWrapper?.variantWrappers);
+    const variantWrappers = catalogueWrapper?.variantWrappers || [];
+    let base_price = getBasePrice(variantWrappers, variantPriceModeration);
 
     const catalogueId = catalogue?.catalogueId || "";
     const holdData = onHoldItems?.catalogues?.[catalogueId];
 
-    const parsedVariants = parsePartnerPortalVariants(catalogueWrapper);
+    const parsedVariants = parsePartnerPortalVariants(catalogueWrapper, variantPriceModeration);
 
     if (parsedVariants && parsedVariants.length > 0) {
         let lowestPrice = Infinity;
@@ -130,6 +164,26 @@ const buildPartnerPortalItem = (catalogueWrapper, onHoldItems = {}) => {
         });
     }
 
+    const baseVariantPriceInfos = variantWrappers.map((vw) =>
+        getDeliveryPriceInfo(vw?.variantPrices, variantPriceModeration)
+    );
+    const anyVariantUnderReview = parsedVariants.some((vg) =>
+        (vg.options || []).some((opt) => opt.priceUnderReview)
+    );
+    const anyBasePriceUnderReview = baseVariantPriceInfos.some((info) => info.priceUnderReview);
+    const priceUnderReview = anyVariantUnderReview || anyBasePriceUnderReview;
+    const priceReviewComments = Array.from(
+        new Set(
+            baseVariantPriceInfos
+                .flatMap((info) => info.reviewComments || [])
+                .filter(Boolean)
+        )
+    );
+    const approvedPrices = baseVariantPriceInfos
+        .map((info) => info.approvedPrice)
+        .filter((p) => typeof p === "number" && p > 0);
+    const approved_price = approvedPrices.length > 0 ? Math.min(...approvedPrices) : base_price;
+
     return {
         id: catalogueId,
         temp_id: catalogue?.tempReferenceId || "",
@@ -137,11 +191,16 @@ const buildPartnerPortalItem = (catalogueWrapper, onHoldItems = {}) => {
         description: catalogue?.description || "",
         base_price,
         price: base_price,
+        ...(priceUnderReview ? {
+            approved_price,
+            priceUnderReview: true,
+            priceReviewComments,
+        } : {}),
         is_veg: tags.includes("egg")
             ? "EGG"
             : tags.includes("non-veg")
-            ? "NON_VEG"
-            : "VEG",
+                ? "NON_VEG"
+                : "VEG",
         packing_charges: 0,
         media: (Array.isArray(catalogue?.media) && catalogue.media.length > 0)
             ? catalogue.media
@@ -157,6 +216,7 @@ const buildPartnerPortalItem = (catalogueWrapper, onHoldItems = {}) => {
 export const parseZomatoCatalogueMenu = (data, onHoldItems = {}) => {
     const categoryWrappers = data?.categoryWrappers || [];
     const catalogueWrappers = data?.catalogueWrappers || [];
+    const variantPriceModeration = data?.moderationData?.variantPriceModeration || {};
     const catalogueLookup = buildCatalogueLookup(catalogueWrappers);
 
     const parsedMenu = categoryWrappers.map((categoryWrapper) => {
@@ -176,7 +236,7 @@ export const parseZomatoCatalogueMenu = (data, onHoldItems = {}) => {
                     .filter((entity) => entity?.entityType === "catalogue")
                     .map((entity) => catalogueLookup.get(entity?.entityId))
                     .filter(Boolean)
-                    .map((cw) => buildPartnerPortalItem(cw, onHoldItems));
+                    .map((cw) => buildPartnerPortalItem(cw, onHoldItems, variantPriceModeration));
 
                 return {
                     id: subCategory?.subCategoryId || "",
@@ -882,6 +942,15 @@ async function importFromPartnerPortal(req, resId, options = {}) {
         result?.data?.data?.menuResponse ??
         result?.data?.menuResponse ??
         null;
+
+    // return NextResponse.json(
+    //     {
+    //         menu,
+    //         success: true,
+    //         message: result?.message || "Failed to fetch menu",
+    //     },
+    //     { status: result?.status || 500 }
+    // );
 
     const onHoldItems =
         result?.data?.onHoldItems ??

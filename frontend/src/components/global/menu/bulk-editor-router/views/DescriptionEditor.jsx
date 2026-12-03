@@ -232,15 +232,17 @@ export default function DescriptionEditor({ allItems, updateItem }) {
                                 {isGenerating ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
                                 {isGenerating ? "Generating..." : "Generate descriptions (AI)"}
                             </button>
-                            <button
-                                onClick={() => {
-                                    queueDescriptionUpdates();
-                                    notification.success("Swiggy description updates queued successfully!", { duration: 3000 });
-                                }}
-                                className="flex items-center gap-2 text-sm bg-blue-50 text-blue-600 border border-blue-200 px-3 py-1.5 rounded-lg hover:bg-blue-100 font-semibold shadow-sm transition-colors"
-                            >
-                                <CheckSquare size={16} /> Queue Descriptions
-                            </button>
+                            {(activePlatform === "swiggy" || activePlatform === "ownly") && (
+                                <button
+                                    onClick={() => {
+                                        queueDescriptionUpdates();
+                                        notification.success(`${activePlatform === "ownly" ? "Ownly" : "Swiggy"} description updates queued successfully!`, { duration: 3000 });
+                                    }}
+                                    className="flex items-center gap-2 text-sm bg-blue-50 text-blue-600 border border-blue-200 px-3 py-1.5 rounded-lg hover:bg-blue-100 font-semibold shadow-sm transition-colors"
+                                >
+                                    <CheckSquare size={16} /> Queue Descriptions
+                                </button>
+                            )}
                         </div>
                     )}
                 </div>

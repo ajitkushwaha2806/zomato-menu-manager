@@ -1,6 +1,4 @@
 import { NextResponse } from "next/server";
-import dbConnect from "@/lib/dbConnect";
-import Menu from "@/model/menu";
 import { petpoojaClient } from "@/lib/api/petpooja-client";
 
 function flattenHierarchy(node) {
@@ -76,29 +74,6 @@ export async function GET(req) {
                 }
                 entities.push(entity);
             }
-        }
-
-        // Also merge any existing DB Petpooja restaurants not yet in live list
-        try {
-            await dbConnect();
-            const dbRestaurants = await Menu.find({ platform: "petpooja" }).lean();
-            for (const r of dbRestaurants) {
-                if (r.resId && !seen.has(String(r.resId))) {
-                    seen.add(String(r.resId));
-                    entities.push({
-                        id: String(r.resId),
-                        name: r.name || "Petpooja Outlet",
-                        subzone: "Saved in Database",
-                        thumbnail: null,
-                        type: "R",
-                        selected: activeResId ? String(r.resId) === activeResId : false,
-                        platform: "petpooja",
-                        raw: r,
-                    });
-                }
-            }
-        } catch (dbErr) {
-            console.warn("Could not query DB for fallback petpooja restaurants:", dbErr?.message);
         }
 
         if (!entities.length && apiError) {

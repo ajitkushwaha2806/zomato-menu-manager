@@ -63,16 +63,14 @@ function preparePetpoojaPayload(rawItem, newImageKey = null, fallbackItemName = 
     else dietary = dietary.toLowerCase();
 
     let boneProperty = currentInfo.extra_info?.bone_property || currentItem.bone_property || null;
-    if (boneProperty && typeof boneProperty === "string") {
-        boneProperty = boneProperty.toUpperCase();
-    } else if (dietary === "non-veg") {
+    if (typeof boneProperty === "string" && boneProperty.trim() === "") {
+        boneProperty = null;
+    } else if (!boneProperty && dietary === "non-veg") {
         const itemNameLower = (currentInfo.name || currentItem.name || fallbackItemName || "").toLowerCase();
         if (/\b(bone|bones|leg|legs|wing|wings|drumstick|drumsticks|shank|shanks|rib|ribs|chop|chops)\b/i.test(itemNameLower) && !/\bboneless\b/i.test(itemNameLower)) {
             boneProperty = "BONE";
-        } else if (/\bboneless\b/i.test(itemNameLower)) {
-            boneProperty = "BONELESS";
         } else {
-            boneProperty = "NOT_APPLICABLE";
+            boneProperty = "BONELESS";
         }
     }
 
@@ -114,6 +112,64 @@ function preparePetpoojaPayload(rawItem, newImageKey = null, fallbackItemName = 
     delete payload.id;
 
     return { payload, currentItem, hasExistingImage, existingImage };
+}
+
+function isBonePropertyError(err) {
+    const msg = `${err?.message || ""} ${err?.detailedError || ""} ${JSON.stringify(err?.responseData || "")}`.toLowerCase();
+    return msg.includes("bone_property") || msg.includes("bone property");
+}
+
+async function putPetpoojaItemWithRetry({ req, itemId, payload }) {
+    try {
+        return await petpoojaClient({
+            req,
+            endpoint: `/api/v1/menu/items/${itemId}`,
+            method: "PUT",
+            data: payload,
+        });
+    } catch (err) {
+        if (!isBonePropertyError(err)) {
+            throw err;
+        }
+
+        const currentBone = payload?.info?.extra_info?.bone_property;
+        const dietary = String(payload?.info?.dietary || "").toLowerCase();
+        const rawCandidates = dietary === "non-veg"
+            ? ["BONELESS", "BONE", "boneless", "bone", "WITH_BONE", "WITHOUT_BONE", "with_bone", "without_bone", "NA", "NONE", null]
+            : [null, "NOT_APPLICABLE", "not_applicable", "NA", "NONE", "BONELESS"];
+        const candidates = rawCandidates.filter((val) => val !== currentBone);
+
+        let lastErr = err;
+        for (const candidate of candidates) {
+            try {
+                const nextExtra = { ...(payload?.info?.extra_info || {}) };
+                if (candidate === null) {
+                    delete nextExtra.bone_property;
+                } else {
+                    nextExtra.bone_property = candidate;
+                }
+                const retryPayload = {
+                    ...payload,
+                    info: {
+                        ...(payload?.info || {}),
+                        extra_info: nextExtra,
+                    },
+                };
+                return await petpoojaClient({
+                    req,
+                    endpoint: `/api/v1/menu/items/${itemId}`,
+                    method: "PUT",
+                    data: retryPayload,
+                });
+            } catch (retryErr) {
+                lastErr = retryErr;
+                if (!isBonePropertyError(retryErr)) {
+                    throw retryErr;
+                }
+            }
+        }
+        throw lastErr;
+    }
 }
 
 export async function POST(req, { params }) {
@@ -171,11 +227,10 @@ export async function POST(req, { params }) {
                 if (itemPrep?.hasExistingImage) {
                     try {
                         console.log(`[Petpooja] Item ${itemId} has existing image (${itemPrep.existingImage}). Removing 1st image before uploading 2nd image...`);
-                        await petpoojaClient({
+                        await putPetpoojaItemWithRetry({
                             req,
-                            endpoint: `/api/v1/menu/items/${itemId}`,
-                            method: "PUT",
-                            data: itemPrep.payload, // payload has images: { main: null }
+                            itemId,
+                            payload: itemPrep.payload, // payload has images: { main: null }
                         });
                         console.log(`[Petpooja] Successfully removed 1st image from item ${itemId}`);
                         await new Promise((r) => setTimeout(r, 400));
@@ -354,11 +409,10 @@ export async function POST(req, { params }) {
 
                 let updateResult;
                 try {
-                    updateResult = await petpoojaClient({
+                    updateResult = await putPetpoojaItemWithRetry({
                         req,
-                        endpoint: `/api/v1/menu/items/${itemId}`,
-                        method: "PUT",
-                        data: putPayload,
+                        itemId,
+                        payload: putPayload,
                     });
                 } catch (putErr) {
                     const putErrMsg = putErr?.message || "";
@@ -366,18 +420,16 @@ export async function POST(req, { params }) {
                         console.warn(`Encountered duplicate image validation on item ${itemId}. Forcing image detach and retrying...`);
                         try {
                             const detachPayload = { ...putPayload, images: { main: null } };
-                            await petpoojaClient({
+                            await putPetpoojaItemWithRetry({
                                 req,
-                                endpoint: `/api/v1/menu/items/${itemId}`,
-                                method: "PUT",
-                                data: detachPayload,
+                                itemId,
+                                payload: detachPayload,
                             });
                             await new Promise((r) => setTimeout(r, 500));
-                            updateResult = await petpoojaClient({
+                            updateResult = await putPetpoojaItemWithRetry({
                                 req,
-                                endpoint: `/api/v1/menu/items/${itemId}`,
-                                method: "PUT",
-                                data: putPayload,
+                                itemId,
+                                payload: putPayload,
                             });
                         } catch (retryErr) {
                             throw retryErr;

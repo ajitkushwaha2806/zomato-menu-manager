@@ -48,7 +48,7 @@ export async function GET(req) {
             });
         }
 
-        // 3. Upsert into Restaurant collection & fallback to saved DB stores if offline
+        // 3. Upsert live stores into Restaurant collection for name resolution/analytics
         try {
             await dbConnect();
             if (entities.length > 0) {
@@ -65,22 +65,6 @@ export async function GET(req) {
                         )
                     )
                 );
-            }
-
-            // Fallback: merge any DB restaurants with platform: 'ownly' that weren't returned by live API
-            const dbRestaurants = await Restaurant.find({ platform: "ownly" }).lean();
-            for (const r of dbRestaurants) {
-                if (r.resId && !seen.has(String(r.resId))) {
-                    seen.add(String(r.resId));
-                    entities.push({
-                        id: String(r.resId),
-                        name: r.name || `Ownly Outlet #${r.resId}`,
-                        subzone: "Saved in Database",
-                        thumbnail: null,
-                        platform: "ownly",
-                        raw: r,
-                    });
-                }
             }
         } catch (dbErr) {
             console.warn("DB operation error in Ownly restaurants route:", dbErr.message);

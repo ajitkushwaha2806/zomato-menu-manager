@@ -100,16 +100,14 @@ export async function PUT(req, { params }) {
                             : {}));
 
                 let boneProperty = existingExtraInfo.bone_property || currentItem.bone_property || null;
-                if (boneProperty && typeof boneProperty === "string") {
-                    boneProperty = boneProperty.toUpperCase();
-                } else if (dietary === "non-veg") {
+                if (typeof boneProperty === "string" && boneProperty.trim() === "") {
+                    boneProperty = null;
+                } else if (!boneProperty && dietary === "non-veg") {
                     const itemNameLower = (bodyInfo.name || currentInfo.name || currentItem.name || "").toLowerCase();
                     if (/\b(bone|bones|leg|legs|wing|wings|drumstick|drumsticks|shank|shanks|rib|ribs|chop|chops)\b/i.test(itemNameLower) && !/\bboneless\b/i.test(itemNameLower)) {
                         boneProperty = "BONE";
-                    } else if (/\bboneless\b/i.test(itemNameLower)) {
-                        boneProperty = "BONELESS";
                     } else {
-                        boneProperty = "NOT_APPLICABLE";
+                        boneProperty = "BONELESS";
                     }
                 }
 
@@ -178,12 +176,53 @@ export async function PUT(req, { params }) {
             };
         }
 
-        const response = await petpoojaClient({
-            req,
-            endpoint: `/api/v1/menu/items/${itemId}`,
-            method: "PUT",
-            data: payload,
-        });
+        const isBoneErr = (e) => {
+            const m = `${e?.message || ""} ${e?.detailedError || ""} ${JSON.stringify(e?.responseData || "")}`.toLowerCase();
+            return m.includes("bone_property") || m.includes("bone property");
+        };
+
+        let response;
+        try {
+            response = await petpoojaClient({
+                req,
+                endpoint: `/api/v1/menu/items/${itemId}`,
+                method: "PUT",
+                data: payload,
+            });
+        } catch (err) {
+            if (!isBoneErr(err)) {
+                throw err;
+            }
+            const currentBone = payload?.info?.extra_info?.bone_property;
+            const dietaryVal = String(payload?.info?.dietary || "").toLowerCase();
+            const rawCandidates = dietaryVal === "non-veg"
+                ? ["BONELESS", "BONE", "boneless", "bone", "WITH_BONE", "WITHOUT_BONE", "with_bone", "without_bone", "NA", "NONE", null]
+                : [null, "NOT_APPLICABLE", "not_applicable", "NA", "NONE", "BONELESS"];
+            const candidates = rawCandidates.filter((v) => v !== currentBone);
+            let lastErr = err;
+            let succeeded = false;
+            for (const candidate of candidates) {
+                try {
+                    const nextExtra = { ...(payload?.info?.extra_info || {}) };
+                    if (candidate === null) delete nextExtra.bone_property;
+                    else nextExtra.bone_property = candidate;
+                    response = await petpoojaClient({
+                        req,
+                        endpoint: `/api/v1/menu/items/${itemId}`,
+                        method: "PUT",
+                        data: { ...payload, info: { ...(payload?.info || {}), extra_info: nextExtra } },
+                    });
+                    succeeded = true;
+                    break;
+                } catch (retryErr) {
+                    lastErr = retryErr;
+                    if (!isBoneErr(retryErr)) {
+                        throw retryErr;
+                    }
+                }
+            }
+            if (!succeeded) throw lastErr;
+        }
 
         if (response?.success === 0 || response?.error || response?.errors) {
             const rawErr = response?.errors || response?.error;

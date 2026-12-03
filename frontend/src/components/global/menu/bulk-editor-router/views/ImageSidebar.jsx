@@ -3,7 +3,7 @@
 import { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { usePathname, useSearchParams } from "next/navigation";
-import { X, Search, Loader2, CheckCircle2, XCircle, Sparkles, RotateCw, Store } from "lucide-react";
+import { X, Search, Loader2, CheckCircle2, XCircle, Sparkles, RotateCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,10 +17,6 @@ import { toast } from "sonner";
 import { uploadPlatformImage } from "@/services/imageService";
 import { queueImageUpload } from "@/services/imageQueueService";
 import { fetchImagesWithCache, getCachedResult, prefetchDishOnHover } from "@/services/imageSearchCacheService";
-import useRestaurant from "@/store/hooks/useRestaurant";
-import useSwiggyRestaurant from "@/store/hooks/useSwiggyRestaurant";
-import useOwnlyRestaurant from "@/store/hooks/useOwnlyRestaurant";
-import usePetpoojaRestaurant from "@/store/hooks/usePetpoojaRestaurant";
 
 export default function ImageSidebar() {
     const dispatch = useDispatch();
@@ -30,14 +26,8 @@ export default function ImageSidebar() {
         (state) => state.menu,
     );
 
-    const { restaurants: zomatoRestaurants } = useRestaurant();
-    const { restaurants: swiggyRestaurants } = useSwiggyRestaurant();
-    const { restaurants: ownlyRestaurants } = useOwnlyRestaurant();
-    const { restaurants: petpoojaRestaurants } = usePetpoojaRestaurant();
-
     const [searchQuery, setSearchQuery] = useState("");
-    const [searchSource, setSearchSource] = useState("dataset"); // 'dataset' | 'foodsnap' | 'swiggy' | 'outlet'
-    const [selectedOutletId, setSelectedOutletId] = useState("all");
+    const [searchSource, setSearchSource] = useState("dataset"); // 'dataset' | 'foodsnap' | 'swiggy'
     const [images, setImages] = useState([]);
     const [loading, setLoading] = useState(false);
     const [uploadStatuses, setUploadStatuses] = useState({}); // { [imageId]: 'uploading' | 'approved' | 'rejected' }
@@ -49,62 +39,12 @@ export default function ImageSidebar() {
     const searchDebounceRef = useRef(null);
     const activeAbortRef = useRef(null);
     const searchSourceRef = useRef(searchSource);
-    const effectiveResIdsRef = useRef("");
 
     useEffect(() => {
         searchSourceRef.current = searchSource;
     }, [searchSource]);
 
-    // Extract all currently logged-in outlets across connected platforms
-    const loggedInOutlets = useMemo(() => {
-        const list = [];
-        const seen = new Set();
-
-        const addFrom = (items, platform) => {
-            const arr = Array.isArray(items) ? items : (Array.isArray(items?.entities) ? items.entities : (Array.isArray(items?.data) ? items.data : []));
-            arr.forEach((r) => {
-                const id = String(r.id || r._id || r.res_id || r.rest_id || "").trim();
-                if (id && !seen.has(id)) {
-                    seen.add(id);
-                    list.push({
-                        id,
-                        name: r.name || r.rest_name || r.restaurant_name || `Outlet ${id}`,
-                        subzone: r.subzone || r.area_name || r.city || "",
-                        platform: r.platform || platform,
-                    });
-                }
-            });
-        };
-
-        addFrom(zomatoRestaurants, "zomato");
-        addFrom(swiggyRestaurants, "swiggy");
-        addFrom(ownlyRestaurants, "ownly");
-        addFrom(petpoojaRestaurants, "petpooja");
-
-        if (activeResId && !seen.has(String(activeResId).trim())) {
-            list.unshift({
-                id: String(activeResId).trim(),
-                name: "Current Outlet",
-                platform: activePlatform || "auto"
-            });
-        }
-
-        return list;
-    }, [zomatoRestaurants, swiggyRestaurants, ownlyRestaurants, petpoojaRestaurants, activeResId, activePlatform]);
-
-    // Comma-separated resIds for querying the database
-    const effectiveResIds = useMemo(() => {
-        if (selectedOutletId && selectedOutletId !== "all") {
-            return selectedOutletId;
-        }
-        return loggedInOutlets.map((o) => o.id).join(",");
-    }, [selectedOutletId, loggedInOutlets]);
-
-    useEffect(() => {
-        effectiveResIdsRef.current = effectiveResIds;
-    }, [effectiveResIds]);
-
-    const fetchImages = useCallback(async (query, pageNum = 1, source = searchSource, resIds = effectiveResIds) => {
+    const fetchImages = useCallback(async (query, pageNum = 1, source = searchSource) => {
         if (!query || !query.trim()) {
             setImages([]);
             setHasMore(false);
@@ -117,9 +57,7 @@ export default function ImageSidebar() {
         const abortController = new AbortController();
         activeAbortRef.current = abortController;
 
-        const options = source === "outlet"
-            ? { urgent: true, resIds, signal: abortController.signal }
-            : { urgent: true, signal: abortController.signal };
+        const options = { urgent: true, signal: abortController.signal };
 
         // For page 1, check cache first for instantaneous 0ms display
         if (pageNum === 1) {
@@ -164,15 +102,14 @@ export default function ImageSidebar() {
                 setIsLoadingMore(false);
             }
         }
-    }, [searchSource, effectiveResIds]);
+    }, [searchSource]);
 
-    const prefetchOtherTabs = useCallback((dishName, currentSource, resIds) => {
+    const prefetchOtherTabs = useCallback((dishName, currentSource) => {
         if (!dishName || dishName.trim().length < 2) return;
-        const allSources = ["dataset", "foodsnap", "swiggy", "outlet"];
+        const allSources = ["dataset", "foodsnap", "swiggy"];
         allSources.forEach((src) => {
             if (src === currentSource) return;
-            const opts = src === "outlet" ? { resIds } : {};
-            prefetchDishOnHover(dishName, src, opts);
+            prefetchDishOnHover(dishName, src, {});
         });
     }, []);
 
@@ -188,20 +125,18 @@ export default function ImageSidebar() {
 
             const dishName = activeImageSearchItem.name;
             const activeSrc = searchSourceRef.current;
-            const resIds = effectiveResIdsRef.current;
             setSearchQuery(dishName);
 
-            const options = activeSrc === "outlet" ? { resIds } : {};
-            const cached = getCachedResult(dishName, 1, activeSrc, options);
+            const cached = getCachedResult(dishName, 1, activeSrc, {});
             if (cached) {
                 setImages(cached.data);
                 setHasMore(cached.hasMore);
                 setPage(1);
                 setLoading(false);
-                prefetchOtherTabs(dishName, activeSrc, resIds);
+                prefetchOtherTabs(dishName, activeSrc);
             } else {
-                fetchImages(dishName, 1, activeSrc, resIds).then(() => {
-                    prefetchOtherTabs(dishName, activeSrc, resIds);
+                fetchImages(dishName, 1, activeSrc).then(() => {
+                    prefetchOtherTabs(dishName, activeSrc);
                 });
             }
         }
@@ -232,7 +167,7 @@ export default function ImageSidebar() {
         // Debounced search for manual user typing (180ms for instant feel)
         if (query.trim().length > 1) {
             searchDebounceRef.current = setTimeout(() => {
-                fetchImages(query, 1, searchSource, effectiveResIds);
+                fetchImages(query, 1, searchSource);
             }, 180);
         }
     };
@@ -245,7 +180,7 @@ export default function ImageSidebar() {
             !loading &&
             !isLoadingMore
         ) {
-            fetchImages(searchQuery, page + 1, searchSource, effectiveResIds);
+            fetchImages(searchQuery, page + 1, searchSource);
         }
     };
 
@@ -358,65 +293,7 @@ export default function ImageSidebar() {
                         <Search size={12} />
                         Swiggy
                     </button>
-                    <button
-                        onClick={() => {
-                            setSearchSource("outlet");
-                            fetchImages(searchQuery, 1, "outlet", effectiveResIds);
-                        }}
-                        onMouseEnter={() => prefetchDishOnHover(searchQuery, "outlet", { resIds: effectiveResIds })}
-                        className={cn(
-                            "flex-1 text-xs font-semibold py-1.5 rounded-md transition-all flex items-center justify-center gap-1.5",
-                            searchSource === "outlet"
-                                ? "bg-white shadow-sm text-emerald-700 font-bold"
-                                : "text-muted-foreground hover:text-foreground",
-                        )}
-                    >
-                        <Store size={12} className={searchSource === "outlet" ? "text-emerald-700" : ""} />
-                        My Outlets
-                    </button>
                 </div>
-
-                {/* Logged-in Outlets Selector Bar */}
-                {searchSource === "outlet" && loggedInOutlets.length > 0 && (
-                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1 pt-0.5 scrollbar-none">
-                        <span className="text-[10px] font-semibold text-neutral-500 shrink-0">Outlet:</span>
-                        <button
-                            type="button"
-                            onClick={() => {
-                                setSelectedOutletId("all");
-                                const allIds = loggedInOutlets.map((o) => o.id).join(",");
-                                fetchImages(searchQuery, 1, "outlet", allIds);
-                            }}
-                            className={cn(
-                                "px-2.5 py-1 text-[11px] font-medium rounded-full shrink-0 border transition-colors",
-                                selectedOutletId === "all"
-                                    ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
-                                    : "bg-white text-neutral-600 border-neutral-200 hover:bg-neutral-50"
-                            )}
-                        >
-                            All Outlets ({loggedInOutlets.length})
-                        </button>
-                        {loggedInOutlets.map((outlet) => (
-                            <button
-                                key={outlet.id}
-                                type="button"
-                                onClick={() => {
-                                    setSelectedOutletId(outlet.id);
-                                    fetchImages(searchQuery, 1, "outlet", outlet.id);
-                                }}
-                                className={cn(
-                                    "px-2.5 py-1 text-[11px] font-medium rounded-full shrink-0 border transition-colors max-w-[160px] truncate",
-                                    selectedOutletId === outlet.id
-                                        ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
-                                        : "bg-white text-neutral-600 border-neutral-200 hover:bg-neutral-50"
-                                )}
-                                title={`${outlet.name} (${outlet.platform})`}
-                            >
-                                {outlet.name}
-                            </button>
-                        ))}
-                    </div>
-                )}
 
                 <div className="relative">
                     <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
@@ -426,13 +303,11 @@ export default function ImageSidebar() {
                         onKeyDown={(e) => {
                             if (e.key === "Enter" && searchQuery.trim().length > 1) {
                                 if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
-                                fetchImages(searchQuery, 1, searchSource, effectiveResIds);
+                                fetchImages(searchQuery, 1, searchSource);
                             }
                         }}
                         placeholder={
-                            searchSource === "outlet"
-                                ? "Search dish in your logged-in outlets..."
-                                : searchSource === "foodsnap"
+                            searchSource === "foodsnap"
                                 ? "Search Foodsnap Plus or paste URL..."
                                 : searchSource === "swiggy"
                                 ? "Search Swiggy Images or paste URL..."
@@ -474,9 +349,7 @@ export default function ImageSidebar() {
                         <div className="flex items-center justify-center gap-2 mt-4 text-xs text-muted-foreground">
                             <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
                             <span>
-                                {searchSource === "outlet"
-                                    ? "Searching your logged-in outlets..."
-                                    : searchSource === "foodsnap"
+                                {searchSource === "foodsnap"
                                     ? "Searching Foodsnap Plus..."
                                     : searchSource === "swiggy"
                                     ? "Searching Swiggy images..."
@@ -509,23 +382,13 @@ export default function ImageSidebar() {
                 ) : (
                     <div className="flex flex-col items-center justify-center h-48 text-center px-4">
                         <div className="h-12 w-12 rounded-full bg-muted flex items-center justify-center mb-3">
-                            {searchSource === "outlet" ? (
-                                <Store className="h-5 w-5 text-emerald-600" />
-                            ) : (
-                                <Search className="h-5 w-5 text-muted-foreground/50" />
-                            )}
+                            <Search className="h-5 w-5 text-muted-foreground/50" />
                         </div>
                         <p className="text-sm font-medium text-foreground">
-                            {searchSource === "outlet"
-                                ? `No matching dish found in your ${selectedOutletId !== "all" ? "selected outlet" : "logged-in outlets"}`
-                                : "No matches found"}
+                            No matches found
                         </p>
                         <p className="text-xs text-muted-foreground mt-1 max-w-[280px]">
-                            {searchSource === "outlet"
-                                ? (loggedInOutlets.length === 0
-                                    ? "No logged-in outlets found. Please connect your accounts or import your menu."
-                                    : "Try searching with broader dish keywords or select another outlet.")
-                                : "Try modifying your search query above."}
+                            Try modifying your search query above.
                         </p>
                     </div>
                 )}

@@ -17,6 +17,8 @@ import { startMenuImagePrefetch, pausePrefetchQueue, prefetchDishOnHover } from 
 
 const ImageCard = ({ item, onClick, onDrop, isActive }) => {
     const [imgLoadFailed, setImgLoadFailed] = useState(false);
+    const [imgLoaded, setImgLoaded] = useState(false);
+    const imgRef = useRef(null);
     const { imageUploadStatuses, activeResId, activePlatform } = useSelector((state) => state.menu);
 
     const uploadStatusEntry = item?.id ? imageUploadStatuses?.[item?.id] : null;
@@ -38,6 +40,17 @@ const ImageCard = ({ item, onClick, onDrop, isActive }) => {
     const imgUrl = publicUrl || (keyFallback ? `/uploads/petpooja/${keyFallback}` : null);
     const isNewMedia = item?.media?.[0]?.id?.toString().startsWith("temp-") || item?.media?.[0]?.tempReferenceId?.toString().startsWith("temp-") || item?.media?.[0]?.isNewlyUploaded;
 
+    useEffect(() => {
+        setImgLoadFailed(false);
+        setImgLoaded(false);
+    }, [imgUrl]);
+
+    useEffect(() => {
+        if (imgRef.current && imgRef.current.complete && imgRef.current.naturalWidth > 0) {
+            setImgLoaded(true);
+        }
+    }, [imgUrl]);
+
     return (
         <ZomatoImageDropzone
             itemId={item?.id}
@@ -45,8 +58,7 @@ const ImageCard = ({ item, onClick, onDrop, isActive }) => {
             onClick={() => onClick(item)}
             onMouseEnter={() => {
                 if (item?.name) {
-                    prefetchDishOnHover(item.name, "dataset");
-                    prefetchDishOnHover(item.name, "foodsnap");
+                    prefetchDishOnHover(item.name, "dataset", { urgent: false, priority: 80 });
                 }
             }}
             onUploadSuccess={(mediaArray) => {
@@ -107,22 +119,31 @@ const ImageCard = ({ item, onClick, onDrop, isActive }) => {
                 )}
 
                 {imgUrl && !imgLoadFailed ? (
-                    <img
-                        src={imgUrl}
-                        alt={item.name}
-                        className={`w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 ease-out`}
-                        loading="lazy"
-                        onError={(e) => {
-                            const fallback = candidateUrls.find(u => u !== imgUrl && !u.includes("temp-uploads-live.s3"));
-                            if (fallback && e.currentTarget.src !== fallback) {
-                                e.currentTarget.src = fallback;
-                            } else if (keyFallback && !e.currentTarget.src.includes(`/uploads/petpooja/${keyFallback}`)) {
-                                e.currentTarget.src = `/uploads/petpooja/${keyFallback}`;
-                            } else {
-                                setImgLoadFailed(true);
-                            }
-                        }}
-                    />
+                    <>
+                        {!imgLoaded && (
+                            <div className="absolute inset-0 bg-slate-200/70 animate-pulse" />
+                        )}
+                        <img
+                            ref={imgRef}
+                            src={imgUrl}
+                            alt={item.name}
+                            onLoad={() => setImgLoaded(true)}
+                            className={`w-full h-full object-cover group-hover:scale-105 transition-all duration-300 ease-out ${imgLoaded ? 'opacity-100' : 'opacity-0'}`}
+                            loading="lazy"
+                            decoding="async"
+                            onError={(e) => {
+                                const fallback = candidateUrls.find(u => u !== imgUrl && !u.includes("temp-uploads-live.s3"));
+                                if (fallback && e.currentTarget.src !== fallback) {
+                                    e.currentTarget.src = fallback;
+                                } else if (keyFallback && !e.currentTarget.src.includes(`/uploads/petpooja/${keyFallback}`)) {
+                                    e.currentTarget.src = `/uploads/petpooja/${keyFallback}`;
+                                } else {
+                                    setImgLoadFailed(true);
+                                    setImgLoaded(true);
+                                }
+                            }}
+                        />
+                    </>
                 ) : (
                     <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 text-muted-foreground/40 bg-zinc-50/50">
                         <ImageIcon size={20} strokeWidth={1.5} />
@@ -319,6 +340,7 @@ export default function ImageEditor({ allItems, updateItem }) {
     const [similarityThreshold, setSimilarityThreshold] = useState(70);
 
     const [isDriveImportModalOpen, setIsDriveImportModalOpen] = useState(false);
+    const [imageFilter, setImageFilter] = useState("all"); // 'all' | 'missing' | 'has_image'
     const googleClientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
 
     // Intelligent background prefetching:
@@ -1189,115 +1211,151 @@ export default function ImageEditor({ allItems, updateItem }) {
         );
     }
 
+    const hasValidMedia = (item) => Boolean(item?.media?.length > 0 || item?.image_url || (typeof item?.image === "string" && item.image) || item?.image?.url);
+    const missingCount = allItems.filter((it) => !hasValidMedia(it)).length;
+    const withImageCount = allItems.length - missingCount;
+    const displayedItems = imageFilter === "missing"
+        ? allItems.filter((it) => !hasValidMedia(it))
+        : imageFilter === "has_image"
+            ? allItems.filter(hasValidMedia)
+            : allItems;
+
     return (
         <div className="flex-1 flex flex-col overflow-hidden relative bg-neutral-50/40">
             {/* Main Content Pane */}
             <div className={`flex-1 overflow-y-auto p-4 sm:p-6 transition-all duration-300 ease-in-out ${isImageSidebarOpen ? 'lg:w-1/2 lg:pr-4 lg:mr-[50%] w-full' : 'w-full'}`}>
-                <div className="mx-auto space-y-4 sm:space-y-6">
+                <div className="mx-auto space-y-4">
                     {/* Header Banner */}
-                    <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center border-b border-neutral-200/60 pb-4 gap-3 sm:gap-4 relative">
-                        <div className="min-w-0">
-                            <h2 className="text-lg sm:text-xl font-bold tracking-tight text-neutral-900 truncate">Image Editor</h2>
-                            <p className="text-xs text-muted-foreground mt-0.5">
-                                Select an item to refine search options or instantly update assets via drag & drop.
-                            </p>
-                        </div>
-                        
-                        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full xl:w-auto">
-                            <Button
-                                variant="secondary"
-                                onClick={handleRemoveAllImages}
-                                disabled={isAutoApplying}
-                                className={`h-8.5 sm:h-9 rounded-lg px-3 sm:px-4 text-xs font-semibold border transition-colors ${
-                                    removeConfirm
-                                        ? 'bg-red-500 hover:bg-red-600 text-white border-red-500'
-                                        : 'bg-red-50 hover:bg-red-100 text-red-600 border-red-200'
-                                }`}
-                            >
-                                <Trash2 className="mr-1.5 sm:mr-2 h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                                <span>{removeConfirm ? 'Confirm Remove?' : 'Remove All'}</span>
-                            </Button>
-                            <Button
-                                variant="secondary"
-                                onClick={handleAutoApplyImages}
-                                disabled={isAutoApplying}
-                                className="h-8.5 sm:h-9 rounded-lg px-3 sm:px-4 text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition-colors relative overflow-hidden shrink-0"
-                            >
-                                {autoApplyType === 'dataset' ? (
-                                    <>
-                                        <Loader2 className="mr-1.5 sm:mr-2 h-3.5 w-3.5 sm:h-4 sm:w-4 animate-spin text-indigo-600" />
-                                        <span>Applying ({autoApplyProgress.completed}/{autoApplyProgress.total})</span>
-                                    </>
-                                ) : (
-                                    <>
-                                        <Sparkles className="mr-1.5 sm:mr-2 h-3.5 w-3.5 sm:h-4 sm:w-4 text-indigo-500" />
-                                        <span>Auto Apply Images</span>
-                                    </>
-                                )}
-                            </Button>
-                            <Button
-                                variant="secondary"
-                                onClick={handleAutoApplyFoodsnapPlus}
-                                disabled={isAutoApplying}
-                                className="h-8.5 sm:h-9 rounded-lg px-3 sm:px-4 text-xs font-semibold bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 transition-colors relative overflow-hidden shrink-0"
-                            >
-                                {autoApplyType === 'foodsnap_plus' ? (
-                                    <>
-                                        <Loader2 className="mr-1.5 sm:mr-2 h-3.5 w-3.5 sm:h-4 sm:w-4 animate-spin text-purple-600" />
-                                        <span>Applying ({autoApplyProgress.completed}/{autoApplyProgress.total})</span>
-                                    </>
-                                ) : (
-                                    <>
-                                        <Sparkles className="mr-1.5 sm:mr-2 h-3.5 w-3.5 sm:h-4 sm:w-4 text-purple-500" />
-                                        <span>Auto-fill from Foodsnap Plus</span>
-                                    </>
-                                )}
-                            </Button>
-                            <Button
-                                variant="secondary"
-                                onClick={handleApplyFromDB}
-                                disabled={isAutoApplying}
-                                className="h-8.5 sm:h-9 rounded-lg px-3 sm:px-4 text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 transition-colors relative overflow-hidden shrink-0"
-                            >
-                                {autoApplyType === 'db' ? (
-                                    <>
-                                        <Loader2 className="mr-1.5 sm:mr-2 h-3.5 w-3.5 sm:h-4 sm:w-4 animate-spin text-emerald-600" />
-                                        <span>Applying ({autoApplyProgress.completed}/{autoApplyProgress.total})</span>
-                                    </>
-                                ) : (
-                                    <>
-                                        <Database className="mr-1.5 sm:mr-2 h-3.5 w-3.5 sm:h-4 sm:w-4 text-emerald-500" />
-                                        <span>Auto-fill from DB</span>
-                                    </>
-                                )}
-                            </Button>
-                            <Button
-                                variant="secondary"
-                                onClick={() => setIsCrossResModalOpen(true)}
-                                disabled={isAutoApplying}
-                                className="h-8.5 sm:h-9 rounded-lg px-3 sm:px-4 text-xs font-semibold bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 transition-colors relative overflow-hidden shrink-0"
-                            >
-                                {autoApplyType === 'cross_res' ? (
-                                    <>
-                                        <Loader2 className="mr-1.5 sm:mr-2 h-3.5 w-3.5 sm:h-4 sm:w-4 animate-spin text-amber-600" />
-                                        <span>Copying ({autoApplyProgress.completed}/{autoApplyProgress.total})</span>
-                                    </>
-                                ) : (
-                                    <>
-                                        <Copy className="mr-1.5 sm:mr-2 h-3.5 w-3.5 sm:h-4 sm:w-4 text-amber-500" />
-                                        <span>Copy from Rest.</span>
-                                    </>
-                                )}
-                            </Button>
-                            <Button
-                                variant="secondary"
-                                onClick={() => setIsDriveImportModalOpen(true)}
-                                disabled={isAutoApplying}
-                                className="h-8.5 sm:h-9 rounded-lg px-3 sm:px-4 text-xs font-semibold bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 transition-colors relative overflow-hidden shrink-0 shadow-xs"
-                            >
-                                <Cloud className="mr-1.5 sm:mr-2 h-3.5 w-3.5 sm:h-4 sm:w-4 text-teal-600" />
-                                <span>Import from Drive</span>
-                            </Button>
+                    <div className="flex flex-col gap-3 border-b border-neutral-200/70 pb-4 relative">
+                        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                            <div className="min-w-0">
+                                <div className="flex items-center gap-2.5 flex-wrap">
+                                    <h2 className="text-lg sm:text-xl font-bold tracking-tight text-neutral-900">Image Editor</h2>
+                                    <div className="flex items-center gap-1 bg-neutral-100 p-0.5 rounded-lg border border-neutral-200/80 text-[11px] font-semibold">
+                                        <button
+                                            type="button"
+                                            onClick={() => setImageFilter("all")}
+                                            className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${imageFilter === "all" ? "bg-white text-neutral-900 shadow-xs" : "text-neutral-500 hover:text-neutral-800"}`}
+                                        >
+                                            All ({allItems.length})
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setImageFilter("missing")}
+                                            className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${imageFilter === "missing" ? "bg-white text-amber-700 shadow-xs" : "text-neutral-500 hover:text-neutral-800"}`}
+                                        >
+                                            No Image ({missingCount})
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setImageFilter("has_image")}
+                                            className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${imageFilter === "has_image" ? "bg-white text-emerald-700 shadow-xs" : "text-neutral-500 hover:text-neutral-800"}`}
+                                        >
+                                            With Image ({withImageCount})
+                                        </button>
+                                    </div>
+                                </div>
+                                <p className="text-xs text-muted-foreground mt-1">
+                                    Select an item to refine search options or instantly update assets via drag &amp; drop.
+                                </p>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
+                                <Button
+                                    variant="secondary"
+                                    onClick={handleAutoApplyImages}
+                                    disabled={isAutoApplying}
+                                    className="h-8 rounded-lg px-3 text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition-colors shrink-0"
+                                >
+                                    {autoApplyType === 'dataset' ? (
+                                        <>
+                                            <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin text-indigo-600" />
+                                            <span>Applying ({autoApplyProgress.completed}/{autoApplyProgress.total})</span>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Sparkles className="mr-1.5 h-3.5 w-3.5 text-indigo-500" />
+                                            <span>Auto Apply</span>
+                                        </>
+                                    )}
+                                </Button>
+                                <Button
+                                    variant="secondary"
+                                    onClick={handleAutoApplyFoodsnapPlus}
+                                    disabled={isAutoApplying}
+                                    className="h-8 rounded-lg px-3 text-xs font-semibold bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 transition-colors shrink-0"
+                                >
+                                    {autoApplyType === 'foodsnap_plus' ? (
+                                        <>
+                                            <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin text-purple-600" />
+                                            <span>Applying ({autoApplyProgress.completed}/{autoApplyProgress.total})</span>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Sparkles className="mr-1.5 h-3.5 w-3.5 text-purple-500" />
+                                            <span>Foodsnap Plus</span>
+                                        </>
+                                    )}
+                                </Button>
+                                <Button
+                                    variant="secondary"
+                                    onClick={handleApplyFromDB}
+                                    disabled={isAutoApplying}
+                                    className="h-8 rounded-lg px-3 text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 transition-colors shrink-0"
+                                >
+                                    {autoApplyType === 'db' ? (
+                                        <>
+                                            <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin text-emerald-600" />
+                                            <span>Applying ({autoApplyProgress.completed}/{autoApplyProgress.total})</span>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Database className="mr-1.5 h-3.5 w-3.5 text-emerald-500" />
+                                            <span>From DB</span>
+                                        </>
+                                    )}
+                                </Button>
+                                <Button
+                                    variant="secondary"
+                                    onClick={() => setIsCrossResModalOpen(true)}
+                                    disabled={isAutoApplying}
+                                    className="h-8 rounded-lg px-3 text-xs font-semibold bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 transition-colors shrink-0"
+                                >
+                                    {autoApplyType === 'cross_res' ? (
+                                        <>
+                                            <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin text-amber-600" />
+                                            <span>Copying ({autoApplyProgress.completed}/{autoApplyProgress.total})</span>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Copy className="mr-1.5 h-3.5 w-3.5 text-amber-500" />
+                                            <span>Copy Outlet</span>
+                                        </>
+                                    )}
+                                </Button>
+                                <Button
+                                    variant="secondary"
+                                    onClick={() => setIsDriveImportModalOpen(true)}
+                                    disabled={isAutoApplying}
+                                    className="h-8 rounded-lg px-3 text-xs font-semibold bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 transition-colors shrink-0"
+                                >
+                                    <Cloud className="mr-1.5 h-3.5 w-3.5 text-teal-600" />
+                                    <span>Drive</span>
+                                </Button>
+                                <Button
+                                    variant="secondary"
+                                    onClick={handleRemoveAllImages}
+                                    disabled={isAutoApplying}
+                                    className={`h-8 rounded-lg px-3 text-xs font-semibold border transition-colors shrink-0 ${
+                                        removeConfirm
+                                            ? 'bg-red-500 hover:bg-red-600 text-white border-red-500'
+                                            : 'bg-red-50 hover:bg-red-100 text-red-600 border-red-200'
+                                    }`}
+                                >
+                                    <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                                    <span>{removeConfirm ? 'Confirm?' : 'Remove All'}</span>
+                                </Button>
+                            </div>
                         </div>
                         
                         {/* Progress Bar under the header */}
@@ -1317,21 +1375,35 @@ export default function ImageEditor({ allItems, updateItem }) {
                     </div>
 
                     {/* Responsive Grid of Dishes */}
-                    <div className={`grid gap-3 sm:gap-4 transition-all duration-300 ${
-                        isImageSidebarOpen
-                            ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
-                            : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8'
-                    }`}>
-                        {allItems.map((item, index) => (
-                            <ImageCard
-                                key={item._uniqueKey || `${item.id}-${index}`}
-                                item={item}
-                                isActive={activeItem?.id === item.id}
-                                onClick={(item) => dispatch(openImageSidebar(item))}
-                                onDrop={handleDropImage}
-                            />
-                        ))}
-                    </div>
+                    {displayedItems.length === 0 ? (
+                        <div className="flex flex-col items-center justify-center py-16 text-center text-muted-foreground border border-dashed rounded-xl bg-white/60">
+                            <ImageIcon className="h-8 w-8 mb-2 opacity-40" />
+                            <p className="text-sm font-medium text-neutral-700">No items match this filter</p>
+                            <button
+                                type="button"
+                                onClick={() => setImageFilter("all")}
+                                className="mt-2 text-xs font-semibold text-primary hover:underline cursor-pointer"
+                            >
+                                Show all items
+                            </button>
+                        </div>
+                    ) : (
+                        <div className={`grid gap-3 sm:gap-4 transition-all duration-300 ${
+                            isImageSidebarOpen
+                                ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
+                                : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8'
+                        }`}>
+                            {displayedItems.map((item, index) => (
+                                <ImageCard
+                                    key={item._uniqueKey || `${item.id}-${index}`}
+                                    item={item}
+                                    isActive={activeItem?.id === item.id}
+                                    onClick={(item) => dispatch(openImageSidebar(item))}
+                                    onDrop={handleDropImage}
+                                />
+                            ))}
+                        </div>
+                    )}
                 </div>
             </div>
 

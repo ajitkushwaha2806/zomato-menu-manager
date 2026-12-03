@@ -370,7 +370,8 @@ export function MenuEditorHeader({
         return items;
     }, [menuArray]);
 
-    const hasAnyAddons = itemsWithAddons.length > 0 || (Array.isArray(addonsData) && addonsData.length > 0);
+    // const hasAnyAddons = itemsWithAddons.length > 0 || (Array.isArray(addonsData) && addonsData.length > 0);
+    const hasAnyAddons = 0;
 
     const [isSyncModalOpen, setSyncModalOpen] = useState(false);
 
