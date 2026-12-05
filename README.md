@@ -1,151 +1,37 @@
-# 🍽️ Zomato Menu Manager
+This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://github.com/vercel/next.js/tree/canary/packages/create-next-app).
 
-AI-powered menu management tool for Zomato restaurants — built with Next.js + FastAPI + Python workers.
+## Getting Started
 
----
-
-## ⚡ Quick Start (after cloning)
-
-### 1. Prerequisites — install these first
-
-| Tool | Why | Install |
-|------|-----|---------|
-| **Node.js 18+** | Frontend (Next.js) | https://nodejs.org |
-| **Python 3.12** | Backend (FastAPI) | https://python.org |
-| **uv** | Python package manager | `pip install uv` or https://docs.astral.sh/uv |
-
----
-
-### 2. Clone & enter the repo
+First, run the development server:
 
 ```bash
-git clone https://github.com/ajitkushwaha123/zomato-menu-manager.git
-cd zomato-menu-manager
-```
-
----
-
-### 3. Create `.env` files
-
-The `.env` files are **not committed** to git (they contain secrets). Create them manually:
-
-#### `frontend/.env`
-```env
-NEXT_PUBLIC_BASE_URL=http://localhost:2000
-ZOMATO_API_BASE_URL=https://www.zomato.com
-ZOMATO_API_BASE_URL_V2=https://api.zomato.com
-MONGODB_URI=<your MongoDB connection string>
-AWS_ACCESS_KEY_ID=<your AWS key>
-AWS_SECRET_ACCESS_KEY=<your AWS secret>
-AWS_S3_BUCKET=menu-ai
-AWS_REGION=ap-southeast-2
-REDIS_URL=<your Redis URL>
-NEXT_PUBLIC_GOOGLE_CLIENT_ID=<your Google OAuth client ID>
-GOOGLE_CLIENT_SECRET=<your Google OAuth secret>
-AWS_BEDROCK_API_KEY=<your Bedrock key>
-```
-
-#### `backend/.env`
-```env
-APP_NAME=Menu AI
-AWS_ACCESS_KEY_ID=<your AWS key>
-AWS_SECRET_ACCESS_KEY=<your AWS secret>
-AWS_S3_BUCKET=menu-ai
-AWS_REGION=ap-southeast-2
-ZOMATO_API_BASE_URL=https://www.zomato.com
-ZOMATO_API_BASE_URL_V2=https://api.zomato.com
-MONGODB_URI=<your MongoDB connection string>
-REDIS_URL=<your Redis URL>
-NEXT_PUBLIC_GOOGLE_CLIENT_ID=<your Google OAuth client ID>
-GOOGLE_CLIENT_SECRET=<your Google OAuth secret>
-AWS_BEDROCK_API_KEY=<your Bedrock key>
-AWS_SQS_MENU_UPLOAD_QUEUE=<your SQS queue URL>
-OPENAI_API_KEY=<your OpenAI key>
-OPENAI_MODEL=gpt-4.1
-GEMINI_API_KEY=<your Gemini key>
-GEMINI_MODEL=gemini-2.0-flash-exp
-BEDROCK_MODEL=amazon.nova-lite-v1:0
-```
-
-> Ask the team for the actual values — never commit secrets to git.
-
----
-
-### 4. Install dependencies
-
-```bash
-# Root (concurrently for dev orchestration)
-npm install
-
-# Frontend (Next.js)
-cd frontend && npm install && cd ..
-
-# Backend (Python — uv handles the venv automatically)
-cd backend && uv sync && cd ..
-```
-
----
-
-### 5. Run the app
-
-```bash
-# Mac / Linux / Windows (all the same command)
 npm run dev
+# or
+yarn dev
+# or
+pnpm dev
+# or
+bun dev
 ```
 
-This starts **3 services in parallel**:
 
-| Service | URL | Label |
-|---------|-----|-------|
-| Next.js frontend | http://localhost:2000 | `[NEXT]` |
-| FastAPI backend | http://localhost:2001 | `[API]` |
-| Python background worker | — | `[WORKER]` |
+Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
-Press `Ctrl+C` to stop everything.
+You can start editing the page by modifying `app/page.js`. The page auto-updates as you edit the file.
 
----
+This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
-## 🗂️ Project Structure
+## Learn More
 
-```
-zomato-menu-manager/
-├── frontend/          # Next.js 14 App Router
-│   ├── src/
-│   │   ├── app/       # Pages + API routes
-│   │   ├── components/
-│   │   ├── store/     # Redux store
-│   │   └── services/
-│   └── package.json
-├── backend/           # FastAPI + Python
-│   ├── app/
-│   │   ├── api/       # FastAPI routes
-│   │   ├── ai/        # LangChain / LLM logic
-│   │   ├── services/  # SQS, queue services
-│   │   └── workers/   # Background menu worker
-│   └── pyproject.toml
-├── package.json       # Root scripts (concurrently)
-└── dev.sh             # Mac/Linux alternative launcher
-```
+To learn more about Next.js, take a look at the following resources:
 
----
+- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
+- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
 
-## 🪟 Windows Notes
+You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
 
-- Use `npm run dev` (works in CMD, PowerShell, or Git Bash)
-- Do **not** run `dev.sh` directly — it's for Mac/Linux only
-- Make sure `uv` is in your PATH after installing
+## Deploy on Vercel
 
-## 🍎 Mac/Linux Notes
+The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
-- `npm run dev` works the same way
-- Alternatively: `./dev.sh` (uses bash, kills lingering ports automatically)
-
----
-
-## 🔧 Individual Service Commands
-
-```bash
-npm run dev:frontend    # Next.js only
-npm run dev:backend     # FastAPI only
-npm run dev:bg-worker   # Python worker only
-```
+Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
