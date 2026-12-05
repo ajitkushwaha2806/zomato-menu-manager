@@ -15,7 +15,7 @@ const RestaurantSchema = new mongoose.Schema(
         platform: {
             type: String,
             default: "swiggy",
-            enum: ['swiggy', 'zomato', 'petpooja', 'ownly', 'auto'],
+            enum: ['swiggy', 'zomato', 'petpooja', 'ownly', 'restogenie', 'auto'],
             index: true,
         },
         credentials: {
@@ -32,6 +32,13 @@ const RestaurantSchema = new mongoose.Schema(
         timestamps: true,
     }
 );
+
+if (
+    mongoose.models.Restaurant &&
+    !mongoose.models.Restaurant.schema?.path("platform")?.enumValues?.includes("restogenie")
+) {
+    mongoose.deleteModel("Restaurant");
+}
 
 export default mongoose.models.Restaurant ||
     mongoose.model("Restaurant", RestaurantSchema);

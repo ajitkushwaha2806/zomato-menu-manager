@@ -1,6 +1,7 @@
 const ZOMATO_COOKIE_KEY = "zomato_cookie";
 const PETPOOJA_COOKIE_KEY = "petpooja_cookie";
 const OWNLY_COOKIE_KEY = "ownly_cookie";
+const RESTOGENIE_COOKIE_KEY = "restogenie_cookie";
 
 class CookieStorage {
     // Zomato cookie
@@ -101,6 +102,34 @@ class CookieStorage {
         localStorage.removeItem("ownly_account");
     }
 
+    // RestoGenie cookie
+    static getRestogenieCookie() {
+        if (typeof window === "undefined") return null;
+        return localStorage.getItem(RESTOGENIE_COOKIE_KEY);
+    }
+    static setRestogenieCookie(cookie) {
+        if (typeof window === "undefined" || !cookie) return;
+        localStorage.setItem(RESTOGENIE_COOKIE_KEY, cookie.trim());
+    }
+    static removeRestogenieCookie() {
+        if (typeof window === "undefined") return;
+        localStorage.removeItem(RESTOGENIE_COOKIE_KEY);
+    }
+
+    // RestoGenie account name
+    static getRestogenieAccount() {
+        if (typeof window === "undefined") return null;
+        return localStorage.getItem("restogenie_account");
+    }
+    static setRestogenieAccount(name) {
+        if (typeof window === "undefined" || !name) return;
+        localStorage.setItem("restogenie_account", name.trim());
+    }
+    static removeRestogenieAccount() {
+        if (typeof window === "undefined") return;
+        localStorage.removeItem("restogenie_account");
+    }
+
     // Active Platform
     static getActivePlatform() {
         if (typeof window === "undefined") return null;
@@ -119,6 +148,7 @@ class CookieStorage {
     static getAccountName() {
         if (typeof window === "undefined") return null;
         const active = this.getActivePlatform();
+        if (active === "restogenie" && this.getRestogenieAccount()) return this.getRestogenieAccount();
         if (active === "ownly" && this.getOwnlyAccount()) return this.getOwnlyAccount();
         if (active === "petpooja" && this.getPetpoojaAccount()) return this.getPetpoojaAccount();
         if (active === "swiggy" && this.getSwiggyAccount()) return this.getSwiggyAccount();
@@ -161,6 +191,7 @@ class CookieStorage {
         if (this.getSwiggyAccount()) platforms.push("swiggy");
         if (this.getPetpoojaCookie()) platforms.push("petpooja");
         if (this.getOwnlyCookie()) platforms.push("ownly");
+        if (this.getRestogenieAccount()) platforms.push("restogenie");
         return platforms;
     }
     static has() {
@@ -174,6 +205,8 @@ class CookieStorage {
         this.removePetpoojaAccount();
         this.removeOwnlyCookie();
         this.removeOwnlyAccount();
+        this.removeRestogenieCookie();
+        this.removeRestogenieAccount();
         this.removeActivePlatform();
         this.removeAccountName();
     }

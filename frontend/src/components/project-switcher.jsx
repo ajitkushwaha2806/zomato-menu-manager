@@ -37,6 +37,7 @@ import useRestaurant from "@/store/hooks/useRestaurant";
 import useSwiggyRestaurant from "@/store/hooks/useSwiggyRestaurant";
 import usePetpoojaRestaurant from "@/store/hooks/usePetpoojaRestaurant";
 import useOwnlyRestaurant from "@/store/hooks/useOwnlyRestaurant";
+import useRestogenieRestaurant from "@/store/hooks/useRestogenieRestaurant";
 import CookieStorage from "@/services/cookie";
 import { useMenu } from "@/store/hooks/useMenu";
 import SyncAllRestaurantsModal from "@/components/global/menu/bulk-editor-router/views/SyncAllRestaurantsModal";
@@ -114,6 +115,15 @@ export function ProjectSwitcher() {
     isFetching: isOwnlyFetching,
   } = useOwnlyRestaurant();
 
+  const {
+    restaurants: restogenieRestaurants,
+    isLoading: isRestogenieLoading,
+    isError: isRestogenieError,
+    error: restogenieError,
+    refetch: refetchRestogenie,
+    isFetching: isRestogenieFetching,
+  } = useRestogenieRestaurant();
+
   const { activeResId, activePlatform, setActiveResId } = useMenu();
 
   const connectedPlatforms = React.useMemo(() => {
@@ -135,7 +145,9 @@ export function ProjectSwitcher() {
 
   const handleSelectRestaurant = async (restaurant) => {
     CookieStorage.setActivePlatform(restaurant.platform);
-    if (restaurant.platform === "ownly") {
+    if (restaurant.platform === "restogenie") {
+      CookieStorage.setAccountName(CookieStorage.getRestogenieAccount() || "");
+    } else if (restaurant.platform === "ownly") {
       CookieStorage.setAccountName(CookieStorage.getOwnlyAccount() || "");
     } else if (restaurant.platform === "petpooja") {
       CookieStorage.setAccountName(CookieStorage.getPetpoojaAccount() || "");
@@ -194,30 +206,34 @@ export function ProjectSwitcher() {
     const swiggyEntities = (connectedPlatforms.includes('swiggy') ? (swiggyRestaurants?.entities || []) : []).map(r => ({ ...r, platform: 'swiggy' }));
     const petpoojaEntities = (connectedPlatforms.includes('petpooja') ? (petpoojaRestaurants?.entities || []) : []).map(r => ({ ...r, platform: 'petpooja' }));
     const ownlyEntities = (connectedPlatforms.includes('ownly') ? (ownlyRestaurants?.entities || []) : []).map(r => ({ ...r, platform: 'ownly' }));
-    return [...zomatoEntities, ...swiggyEntities, ...petpoojaEntities, ...ownlyEntities];
-  }, [connectedPlatforms, zomatoRestaurants, swiggyRestaurants, petpoojaRestaurants, ownlyRestaurants]);
+    const restogenieEntities = (connectedPlatforms.includes('restogenie') ? (restogenieRestaurants?.entities || []) : []).map(r => ({ ...r, platform: 'restogenie' }));
+    return [...zomatoEntities, ...swiggyEntities, ...petpoojaEntities, ...ownlyEntities, ...restogenieEntities];
+  }, [connectedPlatforms, zomatoRestaurants, swiggyRestaurants, petpoojaRestaurants, ownlyRestaurants, restogenieRestaurants]);
 
   const isLoading = (
     (connectedPlatforms.includes('zomato') && isZomatoLoading) ||
     (connectedPlatforms.includes('swiggy') && isSwiggyLoading) ||
     (connectedPlatforms.includes('petpooja') && isPetpoojaLoading) ||
-    (connectedPlatforms.includes('ownly') && isOwnlyLoading)
+    (connectedPlatforms.includes('ownly') && isOwnlyLoading) ||
+    (connectedPlatforms.includes('restogenie') && isRestogenieLoading)
   ) && !entities.length;
 
   const isError = !entities.length && (
     (connectedPlatforms.includes('zomato') && isZomatoError) ||
     (connectedPlatforms.includes('swiggy') && isSwiggyError) ||
     (connectedPlatforms.includes('petpooja') && isPetpoojaError) ||
-    (connectedPlatforms.includes('ownly') && isOwnlyError)
+    (connectedPlatforms.includes('ownly') && isOwnlyError) ||
+    (connectedPlatforms.includes('restogenie') && isRestogenieError)
   );
 
-  const error = zomatoError || swiggyError || petpoojaError || ownlyError;
-  const isFetching = isZomatoFetching || isSwiggyFetching || isPetpoojaFetching || isOwnlyFetching;
+  const error = zomatoError || swiggyError || petpoojaError || ownlyError || restogenieError;
+  const isFetching = isZomatoFetching || isSwiggyFetching || isPetpoojaFetching || isOwnlyFetching || isRestogenieFetching;
   const refetch = () => {
     if (connectedPlatforms.includes('zomato')) refetchZomato();
     if (connectedPlatforms.includes('swiggy')) refetchSwiggy();
     if (connectedPlatforms.includes('petpooja')) refetchPetpooja();
     if (connectedPlatforms.includes('ownly')) refetchOwnly();
+    if (connectedPlatforms.includes('restogenie')) refetchRestogenie();
   };
 
   const filteredEntities = React.useMemo(() => {
@@ -346,7 +362,9 @@ export function ProjectSwitcher() {
                           ? 'bg-purple-500/10 text-purple-600'
                           : selected.platform === 'ownly'
                             ? 'bg-blue-500/10 text-blue-600'
-                            : 'bg-red-500/10 text-red-600'
+                            : selected.platform === 'restogenie'
+                              ? 'bg-emerald-500/10 text-emerald-600'
+                              : 'bg-red-500/10 text-red-600'
                     }`}>
                       {selected.platform}
                     </span>
@@ -417,19 +435,24 @@ export function ProjectSwitcher() {
                       ? "grid-cols-2"
                       : connectedPlatforms.length === 3
                         ? "grid-cols-3"
-                        : "grid-cols-4"
+                        : connectedPlatforms.length === 4
+                          ? "grid-cols-4"
+                          : "grid-cols-5"
                   }`}>
                     {connectedPlatforms.includes("zomato") && (
-                      <TabsTrigger value="zomato" className="text-[10px] uppercase tracking-wider">Zomato</TabsTrigger>
+                      <TabsTrigger value="zomato" className="text-[10px] uppercase tracking-wider px-1 truncate">Zomato</TabsTrigger>
                     )}
                     {connectedPlatforms.includes("swiggy") && (
-                      <TabsTrigger value="swiggy" className="text-[10px] uppercase tracking-wider">Swiggy</TabsTrigger>
+                      <TabsTrigger value="swiggy" className="text-[10px] uppercase tracking-wider px-1 truncate">Swiggy</TabsTrigger>
                     )}
                     {connectedPlatforms.includes("petpooja") && (
-                      <TabsTrigger value="petpooja" className="text-[10px] uppercase tracking-wider">Petpooja</TabsTrigger>
+                      <TabsTrigger value="petpooja" className="text-[10px] uppercase tracking-wider px-1 truncate">Petpooja</TabsTrigger>
                     )}
                     {connectedPlatforms.includes("ownly") && (
-                      <TabsTrigger value="ownly" className="text-[10px] uppercase tracking-wider">Ownly</TabsTrigger>
+                      <TabsTrigger value="ownly" className="text-[10px] uppercase tracking-wider px-1 truncate">Ownly</TabsTrigger>
+                    )}
+                    {connectedPlatforms.includes("restogenie") && (
+                      <TabsTrigger value="restogenie" className="text-[10px] uppercase tracking-wider px-1 truncate">Genie</TabsTrigger>
                     )}
                   </TabsList>
                 </Tabs>
@@ -481,7 +504,9 @@ export function ProjectSwitcher() {
                               ? 'bg-purple-500/10 text-purple-600'
                               : restaurant.platform === 'ownly'
                                 ? 'bg-blue-500/10 text-blue-600'
-                                : 'bg-red-500/10 text-red-600'
+                                : restaurant.platform === 'restogenie'
+                                  ? 'bg-emerald-500/10 text-emerald-600'
+                                  : 'bg-red-500/10 text-red-600'
                         }`}>
                           {restaurant.platform}
                         </span>

@@ -15,7 +15,7 @@ const MenuSchema = new mongoose.Schema(
         platform: {
             type: String,
             default: "auto",
-            enum: ['swiggy', 'zomato', 'petpooja', 'ownly', "auto"],
+            enum: ['swiggy', 'zomato', 'petpooja', 'ownly', 'restogenie', "auto"],
             index: true,
         },
 
@@ -32,6 +32,13 @@ const MenuSchema = new mongoose.Schema(
         timestamps: true,
     }
 );
+
+if (
+    mongoose.models.Menu &&
+    !mongoose.models.Menu.schema?.path("platform")?.enumValues?.includes("restogenie")
+) {
+    mongoose.deleteModel("Menu");
+}
 
 export default mongoose.models.Menu ||
     mongoose.model(

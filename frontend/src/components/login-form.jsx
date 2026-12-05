@@ -15,12 +15,13 @@ import useNotification from "@/store/hooks/useNotification";
 export function LoginForm({ className, ...props }) {
   const router = useRouter();
   
-  // Selection State: One selected account per platform (Zomato, Swiggy, Petpooja, Ownly)
+  // Selection State: One selected account per platform (Zomato, Swiggy, Petpooja, Ownly, RestoGenie)
   const [selectedAccounts, setSelectedAccounts] = useState({
     zomato: "",
     swiggy: "",
     petpooja: "",
     ownly: "",
+    restogenie: "",
   });
 
   const handleSelectAccount = (platform, name) => {
@@ -59,27 +60,38 @@ export function LoginForm({ className, ...props }) {
   const [showOwnlyForm, setShowOwnlyForm] = useState(false);
   const [savingOwnly, setSavingOwnly] = useState(false);
 
+  // RestoGenie State
+  const [restogenieAccounts, setRestogenieAccounts] = useState([]);
+  const [newRestogenieName, setNewRestogenieName] = useState("");
+  const [restogenieUsername, setRestogenieUsername] = useState("");
+  const [restogeniePassword, setRestogeniePassword] = useState("");
+  const [showRestogenieForm, setShowRestogenieForm] = useState(false);
+  const [savingRestogenie, setSavingRestogenie] = useState(false);
+
   const notify = useNotification();
   const [isLoading, setIsLoading] = useState(false);
 
   const fetchAccounts = async () => {
     try {
-      const [zomRes, swigRes, petRes, ownlyRes] = await Promise.all([
+      const [zomRes, swigRes, petRes, ownlyRes, rgRes] = await Promise.all([
         fetch("/api/accounts/zomato"),
         fetch("/api/accounts/swiggy"),
         fetch("/api/accounts/petpooja"),
-        fetch("/api/accounts/ownly")
+        fetch("/api/accounts/ownly"),
+        fetch("/api/accounts/restogenie")
       ]);
 
       const zomData = await zomRes.json();
       const swigData = await swigRes.json();
       const petData = await petRes.json();
       const ownlyData = await ownlyRes.json();
+      const rgData = await rgRes.json();
 
       if (zomData.success) setZomatoAccounts(zomData.accounts);
       if (swigData.success) setSwiggyAccounts(swigData.accounts);
       if (petData.success) setPetpoojaAccounts(petData.accounts);
       if (ownlyData.success) setOwnlyAccounts(ownlyData.accounts);
+      if (rgData.success) setRestogenieAccounts(rgData.accounts);
     } catch (e) {
       console.error("Failed to fetch accounts:", e);
     }
@@ -150,6 +162,21 @@ export function LoginForm({ className, ...props }) {
     } catch (e) {
       console.error("Failed to remove ownly account:", e);
       notify.error("Failed to delete Ownly account.");
+    }
+  };
+
+  const removeRestogenie = async (e, name) => {
+    e.stopPropagation();
+    try {
+      await fetch(`/api/accounts/restogenie?name=${encodeURIComponent(name)}`, { method: "DELETE" });
+      setRestogenieAccounts(prev => prev.filter(a => a.name !== name));
+      if (selectedAccounts.restogenie === name) {
+        setSelectedAccounts(prev => ({ ...prev, restogenie: "" }));
+      }
+      notify.success("RestoGenie account deleted.");
+    } catch (e) {
+      console.error("Failed to remove restogenie account:", e);
+      notify.error("Failed to delete RestoGenie account.");
     }
   };
 
@@ -250,17 +277,49 @@ export function LoginForm({ className, ...props }) {
     }
   };
 
+  const handleSaveRestogenie = async () => {
+    if (!newRestogenieName || !restogenieUsername || !restogeniePassword) {
+      return notify.error("Please provide RestoGenie account name, username, and password.");
+    }
+    setSavingRestogenie(true);
+    try {
+      const res = await fetch("/api/accounts/restogenie", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: newRestogenieName.trim(),
+          username: restogenieUsername.trim(),
+          password: restogeniePassword.trim()
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.message || "Failed to save RestoGenie account");
+      notify.success("RestoGenie account saved!");
+      await fetchAccounts();
+      handleSelectAccount("restogenie", newRestogenieName.trim());
+      setShowRestogenieForm(false);
+      setNewRestogenieName("");
+      setRestogenieUsername("");
+      setRestogeniePassword("");
+    } catch (e) {
+      notify.error(e.message || "Failed to save RestoGenie account.");
+    } finally {
+      setSavingRestogenie(false);
+    }
+  };
+
   const hasAtLeastOneSelected = Boolean(
     selectedAccounts.zomato ||
     selectedAccounts.swiggy ||
     selectedAccounts.petpooja ||
-    selectedAccounts.ownly
+    selectedAccounts.ownly ||
+    selectedAccounts.restogenie
   );
 
   const handleSubmit = async (e) => {
     e.preventDefault();
 
-    if (showZomatoForm || showSwiggyForm || showPetpoojaForm || showOwnlyForm) {
+    if (showZomatoForm || showSwiggyForm || showPetpoojaForm || showOwnlyForm || showRestogenieForm) {
       return notify.error("Please save your new account first.");
     }
 
@@ -318,6 +377,26 @@ export function LoginForm({ className, ...props }) {
         }
       }
 
+      if (selectedAccounts.restogenie) {
+        const loginRes = await fetch("/api/accounts/restogenie/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ accountName: selectedAccounts.restogenie }),
+        });
+        const loginData = await loginRes.json();
+        if (!loginRes.ok || !loginData.success) {
+          throw new Error(loginData.message || "RestoGenie login failed.");
+        }
+        CookieStorage.setRestogenieAccount(selectedAccounts.restogenie);
+        if (loginData.cookie) {
+          CookieStorage.setRestogenieCookie(loginData.cookie);
+        }
+        if (!firstSelectedPlatform) {
+          firstSelectedPlatform = "restogenie";
+          firstAccountName = selectedAccounts.restogenie;
+        }
+      }
+
       if (firstSelectedPlatform) {
         CookieStorage.setActivePlatform(firstSelectedPlatform);
         CookieStorage.setAccountName(firstAccountName || "");
@@ -337,13 +416,14 @@ export function LoginForm({ className, ...props }) {
     !showSwiggyForm &&
     !showPetpoojaForm &&
     !showOwnlyForm &&
+    !showRestogenieForm &&
     hasAtLeastOneSelected;
 
   return (
     <div className={cn("relative flex w-full max-w-6xl mx-auto flex-col gap-6 p-6 md:p-10", className)} {...props}>
       <div className="text-center mb-4">
         <h1 className="text-3xl font-bold tracking-tight">Connect Your Accounts</h1>
-        <p className="text-muted-foreground mt-2">Select one account per platform (Zomato, Swiggy, Petpooja, Ownly) to continue.</p>
+        <p className="text-muted-foreground mt-2">Select one account per platform (Zomato, Swiggy, Petpooja, Ownly, RestoGenie) to continue.</p>
       </div>
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-8">
@@ -640,6 +720,93 @@ export function LoginForm({ className, ...props }) {
                     )}
                     <Button type="button" size="sm" onClick={handleSaveOwnly} disabled={savingOwnly}>
                       {savingOwnly ? "Saving..." : "Save Account"}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* RESTOGENIE SECTION */}
+          <Card className="relative overflow-hidden rounded-3xl border-emerald-500/20 bg-background/80 shadow-md md:col-span-2">
+            <div className="absolute top-0 left-0 w-full h-1.5 bg-emerald-500" />
+            <CardHeader>
+              <CardTitle className="text-lg flex items-center justify-between">
+                <span className="text-emerald-600 font-bold uppercase">RestoGenie</span>
+                {!showRestogenieForm && (
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setShowRestogenieForm(true)} className="h-8 text-xs">
+                    <Plus className="w-4 h-4 mr-1" /> Add New
+                  </Button>
+                )}
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              {!showRestogenieForm ? (
+                <div className="space-y-3">
+                  {restogenieAccounts.length === 0 ? (
+                    <p className="text-sm text-muted-foreground text-center py-4">No RestoGenie accounts found.</p>
+                  ) : (
+                    <div className="grid sm:grid-cols-2 gap-2">
+                      {restogenieAccounts.map(acc => (
+                        <div
+                          key={acc.name}
+                          onClick={() => handleSelectAccount("restogenie", acc.name)}
+                          className={cn(
+                            "group flex items-center justify-between border rounded-xl px-4 py-3 cursor-pointer transition-all",
+                            selectedAccounts.restogenie === acc.name ? "border-emerald-500 bg-emerald-500/5 ring-1 ring-emerald-500" : "hover:bg-muted/50"
+                          )}
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <User className={cn("w-4 h-4 shrink-0", selectedAccounts.restogenie === acc.name ? "text-emerald-500" : "text-muted-foreground")} />
+                            <div className="min-w-0">
+                              <span className="text-sm font-medium block truncate">{acc.name}</span>
+                              {acc.username && (
+                                <span className="text-xs text-muted-foreground block truncate">{acc.username}</span>
+                              )}
+                            </div>
+                          </div>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 rounded-full text-muted-foreground hover:bg-destructive hover:text-destructive-foreground transition-all shrink-0"
+                            onClick={(e) => removeRestogenie(e, acc.name)}
+                            title={`Delete ${acc.name}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {restogenieAccounts.length === 0 && (
+                    <Button type="button" variant="outline" className="w-full mt-2" onClick={() => setShowRestogenieForm(true)}>
+                      Add RestoGenie Account
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-4 animate-in fade-in zoom-in-95">
+                  <div className="grid sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="text-xs font-semibold mb-1 block">Account Name</label>
+                      <Input placeholder="e.g. Primary RestoGenie" value={newRestogenieName} onChange={e => setNewRestogenieName(e.target.value)} />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold mb-1 block">Username</label>
+                      <Input placeholder="RestoGenie Username" value={restogenieUsername} onChange={e => setRestogenieUsername(e.target.value)} />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold mb-1 block">Password</label>
+                      <Input type="password" placeholder="RestoGenie Password" value={restogeniePassword} onChange={e => setRestogeniePassword(e.target.value)} />
+                    </div>
+                  </div>
+                  <div className="flex justify-end gap-2 mt-4">
+                    {restogenieAccounts.length > 0 && (
+                      <Button type="button" variant="ghost" size="sm" onClick={() => setShowRestogenieForm(false)}>Cancel</Button>
+                    )}
+                    <Button type="button" size="sm" onClick={handleSaveRestogenie} disabled={savingRestogenie}>
+                      {savingRestogenie ? "Saving..." : "Save Account"}
                     </Button>
                   </div>
                 </div>

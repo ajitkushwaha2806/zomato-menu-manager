@@ -57,7 +57,7 @@ export function MenuEditorHeader({
     onSave,
     isSaving,
 }) {
-    const { menuData, addonsData, deleteAllAddons, isLoading, error, syncZomatoMenu, syncSwiggyMenu, syncPetpoojaMenu, syncOwnlyMenu, isSyncing, activeResId: resId, activePlatform, updateItem, setActiveCategory, setActiveSubCategory, setActiveView, globalSearchQuery, setGlobalSearchQuery, updated_menu, markMenuUpdatesDone, getMenuByResId, taskId: dbTaskId, setTaskId, uploadQueue, clearAllImageUploadStatuses } = useMenu();
+    const { menuData, addonsData, deleteAllAddons, isLoading, error, syncZomatoMenu, syncSwiggyMenu, syncPetpoojaMenu, syncOwnlyMenu, syncRestogenieMenu, isSyncing, activeResId: resId, activePlatform, updateItem, setActiveCategory, setActiveSubCategory, setActiveView, globalSearchQuery, setGlobalSearchQuery, updated_menu, markMenuUpdatesDone, getMenuByResId, taskId: dbTaskId, setTaskId, uploadQueue, clearAllImageUploadStatuses } = useMenu();
     const notification = useNotification();
 
     const { restaurants: zomatoRestaurants } = useRestaurant();
@@ -164,7 +164,8 @@ export function MenuEditorHeader({
     const isSwiggy = activePlatform === 'swiggy';
     const isPetpooja = activePlatform === 'petpooja';
     const isOwnly = activePlatform === 'ownly';
-    const isZomato = !isSwiggy && !isPetpooja && !isOwnly;
+    const isRestogenie = activePlatform === 'restogenie';
+    const isZomato = !isSwiggy && !isPetpooja && !isOwnly && !isRestogenie;
 
     const [petpoojaSession, setPetpoojaSession] = useState(null);
     const [isSwitchingPetpoojaPlatform, setIsSwitchingPetpoojaPlatform] = useState(false);
@@ -396,6 +397,12 @@ export function MenuEditorHeader({
                     throw new Error(res.error?.message || res.payload || "Failed to sync Ownly menu");
                 }
                 notification.success("Menu synced with Ownly successfully!", { duration: 3000 });
+            } else if (isRestogenie) {
+                const res = await syncRestogenieMenu(resId);
+                if (res?.error) {
+                    throw new Error(res.error?.message || res.payload || "Failed to sync RestoGenie menu");
+                }
+                notification.success("Menu synced with RestoGenie successfully!", { duration: 3000 });
             } else {
                 const res = await syncZomatoMenu(resId);
                 if (res?.error) {
@@ -1140,7 +1147,7 @@ export function MenuEditorHeader({
                                     </Button>
                                 )}
 
-                                {isPetpooja ? (
+                                {!isRestogenie && (isPetpooja ? (
                                     <Popover open={isPetpoojaTriggerOpen} onOpenChange={setIsPetpoojaTriggerOpen}>
                                         <PopoverTrigger asChild>
                                             <Button
@@ -1473,7 +1480,7 @@ export function MenuEditorHeader({
                                             </div>
                                         </PopoverContent>
                                     </Popover>
-                                )}
+                                ))}
 
                                 {activeSyncProgress && (
                                     <div className="flex flex-col justify-center gap-1.5 w-40 text-xs font-medium bg-muted/40 px-3 py-1.5 rounded-lg border border-border shadow-sm relative overflow-hidden">

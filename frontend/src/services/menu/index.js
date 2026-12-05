@@ -55,6 +55,19 @@ export const MenuService = {
         }
     },
 
+    async syncRestogenieMenu(resId) {
+        try {
+            const { data } = await api.get(API_ENDPOINTS.MENU.RESTOGENIE_MENU_IMPORT(resId));
+            return data?.data;
+        } catch (err) {
+            throw new Error(
+                err.response?.data?.message ||
+                err.message ||
+                "Something went wrong."
+            );
+        }
+    },
+
     async updateOwnlyItem(resId, itemId, payload) {
         try {
             const { data } = await api.put(API_ENDPOINTS.MENU.OWNLY_ITEM_UPDATE(resId, itemId), payload);

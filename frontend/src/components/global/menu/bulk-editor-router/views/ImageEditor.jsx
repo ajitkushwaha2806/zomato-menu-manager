@@ -96,7 +96,7 @@ const ImageCard = ({ item, onClick, onDrop, isActive }) => {
                     </div>
                 ) : null}
                 
-                {imgUrl && !imgLoadFailed && (
+                {imgUrl && (
                     <button
                         onClick={async (e) => {
                             e.stopPropagation();
@@ -108,6 +108,15 @@ const ImageCard = ({ item, onClick, onDrop, isActive }) => {
                                 } catch (delErr) {
                                     console.warn("Could not remove image on Petpooja:", delErr?.message);
                                 }
+                            } else if (activePlatform === "restogenie" && Array.isArray(item?.media)) {
+                                const mediaIds = item.media
+                                    .map((mediaItem) => mediaItem?.mediaId ?? mediaItem?.id)
+                                    .filter(Boolean);
+                                await Promise.allSettled(
+                                    mediaIds.map((mediaId) =>
+                                        api.delete(`/api/menu/${activeResId}/restogenie/item-images/${encodeURIComponent(String(mediaId))}?itemId=${encodeURIComponent(String(item.id))}`)
+                                    )
+                                );
                             }
                             onDrop(item.id, []);
                         }}
@@ -118,32 +127,51 @@ const ImageCard = ({ item, onClick, onDrop, isActive }) => {
                     </button>
                 )}
 
-                {imgUrl && !imgLoadFailed ? (
-                    <>
-                        {!imgLoaded && (
-                            <div className="absolute inset-0 bg-slate-200/70 animate-pulse" />
-                        )}
-                        <img
-                            ref={imgRef}
-                            src={imgUrl}
-                            alt={item.name}
-                            onLoad={() => setImgLoaded(true)}
-                            className={`w-full h-full object-cover group-hover:scale-105 transition-all duration-300 ease-out ${imgLoaded ? 'opacity-100' : 'opacity-0'}`}
-                            loading="lazy"
-                            decoding="async"
-                            onError={(e) => {
-                                const fallback = candidateUrls.find(u => u !== imgUrl && !u.includes("temp-uploads-live.s3"));
-                                if (fallback && e.currentTarget.src !== fallback) {
-                                    e.currentTarget.src = fallback;
-                                } else if (keyFallback && !e.currentTarget.src.includes(`/uploads/petpooja/${keyFallback}`)) {
-                                    e.currentTarget.src = `/uploads/petpooja/${keyFallback}`;
-                                } else {
-                                    setImgLoadFailed(true);
-                                    setImgLoaded(true);
-                                }
-                            }}
-                        />
-                    </>
+                {imgUrl ? (
+                    imgLoadFailed ? (
+                        <div
+                            title={imgUrl}
+                            className="w-full h-full p-2.5 bg-gradient-to-br from-amber-50/80 to-orange-50/70 flex items-center justify-center"
+                        >
+                            <div className="w-full h-full rounded-lg border border-dashed border-amber-300/90 flex flex-col items-center justify-center gap-1.5 text-amber-700 px-2 text-center">
+                                <div className="h-8 w-8 rounded-full bg-white shadow-2xs border border-amber-200 flex items-center justify-center">
+                                    <ImageIcon size={15} strokeWidth={1.75} className="text-amber-600" />
+                                </div>
+                                <span className="text-[10px] font-semibold tracking-wide uppercase">
+                                    Image on POS
+                                </span>
+                                <span className="text-[9px] text-amber-600/80 leading-tight">
+                                    Preview unavailable
+                                </span>
+                            </div>
+                        </div>
+                    ) : (
+                        <>
+                            {!imgLoaded && (
+                                <div className="absolute inset-0 bg-slate-200/70 animate-pulse" />
+                            )}
+                            <img
+                                ref={imgRef}
+                                src={imgUrl}
+                                alt={item.name}
+                                onLoad={() => setImgLoaded(true)}
+                                className={`w-full h-full object-cover group-hover:scale-105 transition-all duration-300 ease-out ${imgLoaded ? 'opacity-100' : 'opacity-0'}`}
+                                loading="lazy"
+                                decoding="async"
+                                onError={(e) => {
+                                    const fallback = candidateUrls.find(u => u !== imgUrl && !u.includes("temp-uploads-live.s3"));
+                                    if (fallback && e.currentTarget.src !== fallback) {
+                                        e.currentTarget.src = fallback;
+                                    } else if (keyFallback && !e.currentTarget.src.includes(`/uploads/petpooja/${keyFallback}`)) {
+                                        e.currentTarget.src = `/uploads/petpooja/${keyFallback}`;
+                                    } else {
+                                        setImgLoadFailed(true);
+                                        setImgLoaded(true);
+                                    }
+                                }}
+                            />
+                        </>
+                    )
                 ) : (
                     <div className="w-full h-full p-2.5 bg-gradient-to-br from-slate-50 to-neutral-100/80 flex items-center justify-center">
                         <div className="w-full h-full rounded-lg border border-dashed border-neutral-300/80 group-hover:border-primary/40 group-hover:bg-primary/[0.02] flex flex-col items-center justify-center gap-1.5 text-neutral-400 group-hover:text-primary/80 transition-colors">

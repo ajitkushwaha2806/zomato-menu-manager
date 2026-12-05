@@ -32,6 +32,16 @@ api.interceptors.request.use(
             config.headers["x-ownly-cookie"] = ownlyCookie;
         }
 
+        const restogenieAccount = CookieStorage.getRestogenieAccount();
+        if (restogenieAccount) {
+            config.headers["x-restogenie-account"] = restogenieAccount;
+        }
+
+        const restogenieCookie = CookieStorage.getRestogenieCookie();
+        if (restogenieCookie) {
+            config.headers["x-restogenie-cookie"] = restogenieCookie;
+        }
+
         return config;
     },
     (error) => Promise.reject(error)

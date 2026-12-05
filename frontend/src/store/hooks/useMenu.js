@@ -25,6 +25,7 @@ import {
     syncSwiggyMenu as dispatchSyncSwiggyMenu,
     syncPetpoojaMenu as dispatchSyncPetpoojaMenu,
     syncOwnlyMenu as dispatchSyncOwnlyMenu,
+    syncRestogenieMenu as dispatchSyncRestogenieMenu,
     addAddonGroup as dispatchAddAddonGroup,
     updateAddonGroup as dispatchUpdateAddonGroup,
     deleteAddonGroup as dispatchDeleteAddonGroup,
@@ -230,6 +231,7 @@ export const useMenu = () => {
         syncSwiggyMenu: (resId) => dispatch(dispatchSyncSwiggyMenu(resId)).unwrap(),
         syncPetpoojaMenu: (params) => dispatch(dispatchSyncPetpoojaMenu(params)).unwrap(),
         syncOwnlyMenu: (resId) => dispatch(dispatchSyncOwnlyMenu(resId)).unwrap(),
+        syncRestogenieMenu: (resId) => dispatch(dispatchSyncRestogenieMenu(resId)).unwrap(),
         updateOwnlyItem: (resId, itemId, payload) => MenuService.updateOwnlyItem(resId, itemId, payload),
         
         markMenuUpdatesDone: () => dispatch(dispatchMarkMenuUpdatesDone()),
