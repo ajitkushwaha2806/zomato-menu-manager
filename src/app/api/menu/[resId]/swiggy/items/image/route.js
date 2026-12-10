@@ -3,6 +3,8 @@ import axios from "axios";
 import { randomUUID } from "crypto";
 import { NextResponse } from "next/server";
 import { fileTypeFromBuffer } from "file-type";
+import sharp from "sharp";
+import { fetchExternalImageBuffer } from "@/lib/utils/fetch-image-server";
 
 function generateImagePath(imageName, detectedExt = "jpg") {
     const fileName = path.parse(imageName).name;
@@ -52,25 +54,43 @@ export async function POST(request) {
             imageNameStr = image.name || imageNameStr;
         } else if (imageUrl) {
             try {
-                const imgResponse = await axios.get(imageUrl, { responseType: 'arraybuffer' });
-                imageBuffer = Buffer.from(imgResponse.data);
-                imageType = imgResponse.headers['content-type'] || "image/jpeg";
-                imageNameStr = imageUrl.split('/').pop().split('?')[0] || imageNameStr;
+                const { buffer, contentType, resolvedUrl } = await fetchExternalImageBuffer(imageUrl, 10000);
+                imageBuffer = buffer;
+                imageType = contentType || "image/jpeg";
+                imageNameStr = resolvedUrl.split('/').pop().split('?')[0] || imageNameStr;
             } catch (err) {
                 return NextResponse.json(
                     {
                         success: false,
-                        message: "Failed to download image from provided URL",
+                        message: err.message || "Failed to download image from provided URL",
                     },
                     { status: 400 }
                 );
             }
         }
 
-        const detectedType =
+        let detectedType =
             await fileTypeFromBuffer(
                 imageBuffer
             );
+
+        // Convert AVIF/WebP to JPEG (uncropped, full resolution) so Swiggy accepts it
+        if (
+            detectedType?.ext === "avif" ||
+            detectedType?.ext === "webp" ||
+            imageType?.includes("avif") ||
+            imageType?.includes("webp") ||
+            /\.(avif|webp)$/i.test(imageNameStr)
+        ) {
+            try {
+                imageBuffer = await sharp(imageBuffer).jpeg({ quality: 92 }).toBuffer();
+                imageType = "image/jpeg";
+                imageNameStr = `${imageNameStr.replace(/\.[^/.]+$/, "")}.jpg`;
+                detectedType = { ext: "jpg", mime: "image/jpeg" };
+            } catch (sharpErr) {
+                console.warn("Swiggy AVIF/WebP to JPEG conversion warning:", sharpErr?.message);
+            }
+        }
 
         const imagePath = generateImagePath(
             imageNameStr,

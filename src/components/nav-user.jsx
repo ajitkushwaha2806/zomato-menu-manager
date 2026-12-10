@@ -35,6 +35,14 @@ export function NavUser() {
 
   useEffect(() => {
     if (!isError || handled.current) return;
+    const status = error?.response?.status;
+    // Only auto-logout on explicit 401 when Zomato is the only connected platform;
+    // avoid wiping multi-platform sessions on transient network/API errors.
+    const otherPlatforms = CookieStorage.getConnectedPlatforms().filter((p) => p !== "zomato");
+    if (status !== 401 || otherPlatforms.length > 0) {
+      return;
+    }
+
     handled.current = true;
     CookieStorage.clear();
     clearAccessToken();
@@ -52,7 +60,7 @@ export function NavUser() {
     }, 5000);
 
     return () => clearTimeout(timer);
-  }, [isError, error, notify, router]);
+  }, [isError, error, notify, queryClient, router]);
 
   const handleLogout = () => {
     CookieStorage.clear();

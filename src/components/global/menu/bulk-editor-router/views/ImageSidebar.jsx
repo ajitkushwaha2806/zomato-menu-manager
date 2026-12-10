@@ -14,7 +14,7 @@ import {
     setTicketImageUpdate,
 } from "@/store/slice/menuSlice";
 import { toast } from "sonner";
-import { uploadPlatformImage } from "@/services/imageService";
+import { uploadPlatformImage, resolveUncroppedImageUrl, getUncroppedImageCandidates } from "@/services/imageService";
 import { queueImageUpload } from "@/services/imageQueueService";
 import { fetchImagesWithCache, getCachedResult, prefetchDishOnHover } from "@/services/imageSearchCacheService";
 
@@ -188,7 +188,8 @@ export default function ImageSidebar() {
     };
 
     const handleSelectImage = (imageDoc) => {
-        const fullImageUrl = imageDoc.image_url || imageDoc.url || imageDoc.optimised_image_url || imageDoc.thumb_url;
+        const candidates = getUncroppedImageCandidates(imageDoc);
+        const fullImageUrl = candidates[0] || "";
         if (!activeImageSearchItem || !fullImageUrl) return;
         const imgId = imageDoc._id || imageDoc.id || fullImageUrl;
 
@@ -207,6 +208,7 @@ export default function ImageSidebar() {
             itemId: activeImageSearchItem.originalId || activeImageSearchItem.id,
             itemName: activeImageSearchItem.name,
             fileOrUrl: fullImageUrl,
+            fallbackUrls: candidates.slice(1),
             isTicket: Boolean(activeImageSearchItem.isTicket),
             ticketId: activeImageSearchItem.ticketId,
             activePlatform,
@@ -495,6 +497,14 @@ function ImageResultCard({ img, index, uploadStatus, uploadError, onSelect }) {
 
     return (
         <div
+            draggable={!isUploadingThis && !allFailed}
+            onDragStart={(e) => {
+                const fullUrl = resolveUncroppedImageUrl(img);
+                if (fullUrl) {
+                    e.dataTransfer.setData("text/plain", fullUrl);
+                    e.dataTransfer.setData("text/uri-list", fullUrl);
+                }
+            }}
             onClick={() => {
                 if (!isUploadingThis && !allFailed) onSelect(img);
             }}

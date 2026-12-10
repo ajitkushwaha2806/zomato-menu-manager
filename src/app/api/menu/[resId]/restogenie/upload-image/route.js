@@ -7,6 +7,7 @@ import path from "path";
 import dbConnect from "@/lib/dbConnect";
 import Menu from "@/model/menu";
 import { restogenieClient } from "@/lib/api/restogenie-client";
+import { fetchExternalImageBuffer } from "@/lib/utils/fetch-image-server";
 
 export const dynamic = "force-dynamic";
 
@@ -164,16 +165,9 @@ export async function POST(req, { params }) {
         } else if (imageUrl && typeof imageUrl === "string") {
             sourceUrl = imageUrl.trim();
             try {
-                const res = await axios.get(sourceUrl, {
-                    responseType: "arraybuffer",
-                    timeout: 10000,
-                    headers: {
-                        "User-Agent":
-                            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
-                        Accept: "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
-                    },
-                });
-                buffer = Buffer.from(res.data);
+                const downloaded = await fetchExternalImageBuffer(sourceUrl, 10000);
+                buffer = downloaded.buffer;
+                sourceUrl = downloaded.resolvedUrl || sourceUrl;
             } catch (dlErr) {
                 console.error(`Failed to download image from external URL (${sourceUrl}):`, dlErr.message);
                 return NextResponse.json(

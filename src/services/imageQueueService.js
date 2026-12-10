@@ -34,6 +34,7 @@ export const queueImageUpload = ({
     itemId,
     itemName,
     fileOrUrl,
+    fallbackUrls = [],
     isTicket = false,
     ticketId = null,
     activePlatform,
@@ -100,6 +101,7 @@ export const queueImageUpload = ({
         itemId,
         itemName: itemName || "Item",
         fileOrUrl,
+        fallbackUrls,
         previewUrl,
         isTicket,
         ticketId,
@@ -161,7 +163,8 @@ async function processNextJob() {
             job.activeResId,
             job.fileOrUrl,
             job.itemName,
-            job.itemId
+            job.itemId,
+            job.fallbackUrls
         );
 
         if (result?.success && (result?.mediaArray?.length > 0 || result?.url)) {

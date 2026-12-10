@@ -7,6 +7,7 @@ import Menu from "@/model/menu";
 import axios from "axios";
 import { buildOwnlyItemPayload } from "../items/[itemId]/route";
 import { executeOwnlyItemUpdate } from "@/lib/payload/ownly/item-payload";
+import { fetchExternalImageBuffer } from "@/lib/utils/fetch-image-server";
 
 export const dynamic = "force-dynamic";
 
@@ -90,16 +91,8 @@ export async function POST(req, { params }) {
         } else if (imageUrl && typeof imageUrl === "string") {
             const urlToFetch = imageUrl.trim();
             try {
-                const res = await axios.get(urlToFetch, {
-                    responseType: "arraybuffer",
-                    timeout: 10000,
-                    headers: {
-                        "User-Agent":
-                            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
-                        Accept: "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
-                    },
-                });
-                buffer = Buffer.from(res.data);
+                const downloaded = await fetchExternalImageBuffer(urlToFetch, 10000);
+                buffer = downloaded.buffer;
             } catch (dlErr) {
                 console.error(`Failed to download image from external URL (${urlToFetch}):`, dlErr.message);
                 return NextResponse.json(

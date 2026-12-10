@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import useNotification from "@/store/hooks/useNotification";
 import { Loader2, CheckCircle2, XCircle, UploadCloud, RotateCw } from "lucide-react";
-import { uploadPlatformImage } from "@/services/imageService";
+import { uploadPlatformImage, resolveUncroppedImageUrl } from "@/services/imageService";
 import { queueImageUpload } from "@/services/imageQueueService";
 import { setImageUploadStatus } from "@/store/slice/menuSlice";
 
@@ -38,7 +38,11 @@ export default function ZomatoImageDropzone({ itemId, itemName, children, classN
     const retryTarget = failedPayload?.fileOrUrl || globalFileOrUrl;
     const errorMessage = failedPayload?.error || globalError || "Image upload failed";
 
-    const processFileOrUrl = async (fileToUpload) => {
+    const processFileOrUrl = async (rawFileToUpload) => {
+        if (!rawFileToUpload) return;
+        const fileToUpload = typeof rawFileToUpload === "string"
+            ? resolveUncroppedImageUrl(rawFileToUpload)
+            : rawFileToUpload;
         if (!fileToUpload) return;
         setLocalUploadStatus(null);
         setFailedPayload(null);
@@ -117,16 +121,13 @@ export default function ZomatoImageDropzone({ itemId, itemName, children, classN
         let fileToUpload = null;
         if (files && files.length > 0) {
             fileToUpload = files[0];
+        } else if (urlList || plainText) {
+            fileToUpload = resolveUncroppedImageUrl(urlList || plainText);
         } else if (html) {
             const match = html.match(/<img[^>]+src=["']([^"']+)["']/i);
             if (match && match[1]) {
-                fileToUpload = match[1];
+                fileToUpload = resolveUncroppedImageUrl(match[1]);
             }
-        }
-        
-        // Fallback to text/uri-list or text/plain if no image tag was found in HTML
-        if (!fileToUpload && (urlList || plainText)) {
-            fileToUpload = urlList || plainText;
         }
 
         await processFileOrUrl(fileToUpload);

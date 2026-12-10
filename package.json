@@ -5,6 +5,7 @@
   "main": "electron/main.js",
   "scripts": {
     "next:dev": "next dev --webpack --port 2000",
+    "next:start": "PORT=2000 node .next/standalone/server.js",
     "dev:electron": "concurrently \"npm run next:dev\" \"wait-on http://localhost:2000 && electron .\"",
     "build:next": "next build && node scripts/prepare-standalone.js",
     "build:electron:mac": "npm run build:next && electron-builder --mac --arm64 --x64",
@@ -13,6 +14,7 @@
     "start:swiggy": "node ./src/lib/bullmq/worker/swiggy-worker.mjs",
     "start:ownly": "node ./src/lib/bullmq/worker/ownly-worker.mjs",
     "start:dashboard": "node ./bull-server/dashboard.js",
+    "start": "concurrently -n \"NEXT,SWIGGY,OWNLY,DASHBOARD\" -c \"bgBlue.bold,bgGreen.bold,bgYellow.bold,bgMagenta.bold\" \"npm run next:start\" \"npm run start:swiggy\" \"npm run start:ownly\" \"npm run start:dashboard\"",
     "dev": "concurrently -n \"NEXT,SWIGGY,OWNLY,DASHBOARD\" -c \"bgBlue.bold,bgGreen.bold,bgYellow.bold,bgMagenta.bold\" \"npm run next:dev\" \"npm run start:swiggy\" \"npm run start:ownly\" \"npm run start:dashboard\""
   },
   "build": {

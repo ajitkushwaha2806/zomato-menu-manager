@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { apiClient } from "@/lib/api/client";
+import { fetchExternalImageBuffer } from "@/lib/utils/fetch-image-server";
 
 export async function POST(req, { params }) {
     try {
@@ -46,34 +47,8 @@ export async function POST(req, { params }) {
 
         if (!file && providedImageUrl) {
             try {
-                let urlToFetch = providedImageUrl;
-                
-                // Handle Google Image Search redirect URLs
-                try {
-                    const parsedUrl = new URL(providedImageUrl);
-                    if (parsedUrl.hostname.includes("google.") && parsedUrl.pathname === "/imgres") {
-                        const imgurl = parsedUrl.searchParams.get("imgurl");
-                        if (imgurl) {
-                            // URL may or may not be already decoded by URL API
-                            urlToFetch = imgurl.startsWith("http") ? imgurl : decodeURIComponent(imgurl);
-                        }
-                    }
-                } catch(e) {}
+                const { buffer, contentType } = await fetchExternalImageBuffer(providedImageUrl, 10000);
 
-                // Fetch on the server to completely bypass CORS
-                const imageRes = await fetch(urlToFetch, {
-                    headers: {
-                        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/137 Safari/537.36",
-                        "Accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
-                    }
-                });
-                if (!imageRes.ok) {
-                    throw new Error(`Failed to fetch image from external source. Status: ${imageRes.status}`);
-                }
-
-                const contentTypeRaw = imageRes.headers.get("content-type") || "image/jpeg";
-                const contentType = contentTypeRaw.split(';')[0].trim().toLowerCase();
-                
                 const supportedTypes = ["image/jpeg", "image/jpg", "image/png", "image/webp", "image/avif"];
                 if (!supportedTypes.includes(contentType) && !contentType.startsWith("image/")) {
                     throw new Error(`Unsupported fetched format: ${contentType}. Please use a direct link to a valid image.`);
@@ -83,9 +58,8 @@ export async function POST(req, { params }) {
                 if (contentType.includes("png")) ext = "png";
                 else if (contentType.includes("webp")) ext = "webp";
                 else if (contentType.includes("avif")) ext = "avif";
-                
-                const arrayBuffer = await imageRes.arrayBuffer();
-                file = new Blob([arrayBuffer], { type: contentType });
+
+                file = new Blob([buffer], { type: contentType });
                 file.name = `upload-image.${ext}`;
             } catch (err) {
                 return NextResponse.json(

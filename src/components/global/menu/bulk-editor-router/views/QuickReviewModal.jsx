@@ -8,7 +8,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
-import { uploadPlatformImage } from "@/services/imageService";
+import { uploadPlatformImage, resolveUncroppedImageUrl, getUncroppedImageCandidates } from "@/services/imageService";
 import { useMenu } from "@/store/hooks/useMenu";
 import useUser from "@/store/hooks/useUser";
 import useRestaurant from "@/store/hooks/useRestaurant";
@@ -517,7 +517,8 @@ export default function QuickReviewModal({
     const handleApplyImage = (imageDoc) => {
         if (!currentItem || !imageDoc) return;
 
-        const imageUrl = imageDoc.image_url || imageDoc.image || imageDoc.url;
+        const candidates = getUncroppedImageCandidates(imageDoc);
+        const imageUrl = candidates[0] || "";
         if (!imageUrl) return;
 
         const itemIdToUpdate = currentItem.id;
@@ -561,7 +562,7 @@ export default function QuickReviewModal({
             });
             toast.success(`Image applied for ${itemName}!`);
         } else {
-            uploadPlatformImage(activePlatform, activeResId, imageUrl, itemName, itemIdToUpdate)
+            uploadPlatformImage(activePlatform, activeResId, imageUrl, itemName, itemIdToUpdate, candidates.slice(1))
                 .then(result => {
                     if (result.success) {
                         updateItem({

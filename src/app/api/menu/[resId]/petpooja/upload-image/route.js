@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { petpoojaClient } from "@/lib/api/petpooja-client";
+import { fetchExternalImageBuffer } from "@/lib/utils/fetch-image-server";
 import FormDataNode from "form-data";
 import sharp from "sharp";
 import dbConnect from "@/lib/dbConnect";
@@ -343,61 +344,18 @@ export async function POST(req, { params }) {
                 filename = file.name;
             }
         } else if (providedImageUrl) {
-            let urlToFetch = providedImageUrl;
             try {
-                const parsedUrl = new URL(providedImageUrl);
-                if (parsedUrl.hostname.includes("google.") && parsedUrl.pathname === "/imgres") {
-                    const imgurl = parsedUrl.searchParams.get("imgurl");
-                    if (imgurl) {
-                        urlToFetch = imgurl.startsWith("http") ? imgurl : decodeURIComponent(imgurl);
-                    }
-                }
-            } catch (e) {}
-
-            let imageFetchError = null;
-
-            // 1. First attempt: standard fetch with 7-second timeout
-            try {
-                const imageRes = await fetch(urlToFetch, {
-                    signal: AbortSignal.timeout(7000),
-                    headers: {
-                        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
-                        "Accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
-                    }
-                });
-
-                if (imageRes.ok) {
-                    const arrayBuffer = await imageRes.arrayBuffer();
-                    buffer = Buffer.from(arrayBuffer);
-                } else {
-                    imageFetchError = new Error(`External source returned HTTP ${imageRes.status}`);
-                }
-            } catch (err) {
-                imageFetchError = err;
-            }
-
-            // 2. Second attempt: axios with 7-second timeout if fetch timed out or failed
-            if (!buffer) {
-                try {
-                    const axiosRes = await axios.get(urlToFetch, {
-                        responseType: "arraybuffer",
-                        timeout: 7000,
-                        headers: {
-                            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
-                            "Accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
-                        }
-                    });
-                    buffer = Buffer.from(axiosRes.data);
-                } catch (axiosErr) {
-                    console.warn(`External image download failed for URL ${urlToFetch}:`, imageFetchError?.message || axiosErr.message);
-                    return NextResponse.json(
-                        {
-                            success: false,
-                            message: `Could not download image from the external link (${imageFetchError?.message || axiosErr.message}). Please download the image to your computer and upload or drag-and-drop the file directly.`,
-                        },
-                        { status: 400 }
-                    );
-                }
+                const downloaded = await fetchExternalImageBuffer(providedImageUrl, 10000);
+                buffer = downloaded.buffer;
+            } catch (dlErr) {
+                console.warn(`External image download failed for URL ${providedImageUrl}:`, dlErr?.message);
+                return NextResponse.json(
+                    {
+                        success: false,
+                        message: `Could not download image from the external link (${dlErr?.message}). Please download the image to your computer and upload or drag-and-drop the file directly.`,
+                    },
+                    { status: 400 }
+                );
             }
         }
 
