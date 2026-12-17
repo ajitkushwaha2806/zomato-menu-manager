@@ -4,6 +4,7 @@ import MenuSync from "@/model/menu-sync";
 import Menu from "@/model/menu";
 import { NextResponse } from "next/server";
 import { swiggyProcessorJob } from "@/lib/bullmq/job/swiggy-processor";
+import { resolveSwiggyCategoryIds } from "@/lib/utils/swiggy-resolve-ids";
 
 export async function POST(req, { params }) {
     try {
@@ -64,11 +65,29 @@ export async function POST(req, { params }) {
         let data = null;
         let apiError = null;
 
+        let requestPayload = { ...payload };
+        if (action === "create" && String(requestPayload.categoryId || "").startsWith("temp-")) {
+            const resolved = await resolveSwiggyCategoryIds({
+                resId,
+                req,
+                sync,
+                categoryId: requestPayload.categoryId,
+                categoryName: requestPayload.categoryName,
+            });
+            if (resolved.categoryId && resolved.categoryId !== requestPayload.categoryId) {
+                requestPayload.categoryId = resolved.categoryId;
+                await MenuSync.updateOne(
+                    { _id: syncId, "updated_menu.sub_categories.id": payload.id },
+                    { $set: { "updated_menu.sub_categories.$.categoryId": resolved.categoryId } }
+                );
+            }
+        }
+
         try {
             const response = await axios({
                 method,
                 url: api,
-                data: payload,
+                data: requestPayload,
                 timeout: 30000,
                 headers: {
                     "x-swiggy-account": accountName || "",

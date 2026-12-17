@@ -943,7 +943,7 @@ export function MenuEditorHeader({
                                                 <div className="flex items-center gap-1 text-left leading-none whitespace-nowrap">
                                                     <span className="text-[10px] text-emerald-800/80 uppercase font-bold">Outlet:</span>
                                                     <span className="font-bold text-xs truncate max-w-[110px] text-emerald-950">
-                                                        {petpoojaSession?.activeMenuPlatform || (petpoojaSession?.platformSelection?.name || "Zomato")}
+                                                        {petpoojaSession?.activeMenuPlatform || (petpoojaSession?.platformSelection?.name || "Base Menu (In-House)")}
                                                     </span>
                                                 </div>
                                                 <ChevronDown className="h-3 w-3 opacity-60 shrink-0" />
@@ -957,17 +957,27 @@ export function MenuEditorHeader({
                                                 </span>
                                             </DropdownMenuLabel>
 
-                                            {/* Integration Outlets (Zomato and Swiggy ONLY) */}
+                                            {/* Base Menu (In-House) */}
+                                            <DropdownMenuItem
+                                                onClick={() => handleSwitchPetpoojaPlatform(null)}
+                                                className={`text-xs px-2.5 py-2 cursor-pointer rounded-lg flex items-center justify-between my-0.5 ${(petpoojaSession?.isBaseMenu || !petpoojaSession?.platformSelection) ? "bg-accent font-semibold" : ""}`}
+                                            >
+                                                <div className="flex items-center gap-2 min-w-0">
+                                                    <span className="w-2 h-2 rounded-full bg-slate-600 shrink-0" />
+                                                    <span className="truncate font-medium">Base Menu (In-House)</span>
+                                                </div>
+                                                {(petpoojaSession?.isBaseMenu || !petpoojaSession?.platformSelection) && (
+                                                    <Check className="h-4 w-4 text-emerald-600 shrink-0" />
+                                                )}
+                                            </DropdownMenuItem>
+
+                                            {/* Integration Outlets (All Channels & Outlets) */}
                                             {Array.isArray(petpoojaSession?.integrationOutlets) && petpoojaSession.integrationOutlets.length > 0 ? (
                                                 petpoojaSession.integrationOutlets
-                                                    .filter((channel) => {
-                                                        const name = channel.name?.toLowerCase() || "";
-                                                        return name.includes("zomato") || name.includes("swiggy");
-                                                    })
+                                                    .slice()
                                                     .sort((a, b) => {
-                                                        const aZomato = a.name?.toLowerCase().includes("zomato") ? 0 : 1;
-                                                        const bZomato = b.name?.toLowerCase().includes("zomato") ? 0 : 1;
-                                                        return aZomato - bZomato;
+                                                        const rank = (n) => (n.includes("zomato") ? 0 : n.includes("swiggy") ? 1 : 2);
+                                                        return rank(a.name?.toLowerCase() || "") - rank(b.name?.toLowerCase() || "");
                                                     })
                                                     .map((channel) => {
                                                     const isAggregator = Array.isArray(channel.outlets) && channel.outlets.length > 0;
@@ -1042,14 +1052,12 @@ export function MenuEditorHeader({
                                             ) : (
                                                 /* Fallback if integrationOutlets not yet loaded */
                                                 petpoojaSession?.platforms
-                                                    ?.filter((plat) => {
-                                                        const platName = (plat.name || plat.client_name || plat.platform || "").toLowerCase();
-                                                        return platName.includes("zomato") || platName.includes("swiggy");
-                                                    })
+                                                    ?.slice()
                                                     .sort((a, b) => {
-                                                        const aZomato = (a.name || a.client_name || a.platform || "").toLowerCase().includes("zomato") ? 0 : 1;
-                                                        const bZomato = (b.name || b.client_name || b.platform || "").toLowerCase().includes("zomato") ? 0 : 1;
-                                                        return aZomato - bZomato;
+                                                        const rank = (n) => (n.includes("zomato") ? 0 : n.includes("swiggy") ? 1 : 2);
+                                                        const aName = (a.name || a.client_name || a.platform || "").toLowerCase();
+                                                        const bName = (b.name || b.client_name || b.platform || "").toLowerCase();
+                                                        return rank(aName) - rank(bName);
                                                     })
                                                     .map((plat, idx) => {
                                                     const platName = plat.name || plat.client_name || plat.platform || `Platform ${plat.client_id}`;

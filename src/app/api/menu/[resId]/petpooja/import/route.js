@@ -106,8 +106,8 @@ export async function GET(req, { params }) {
         let restaurantName = `Petpooja Outlet (${resId})`;
         const currentSessionResId = sessionMe?.data?.restaurantId ? String(sessionMe.data.restaurantId) : null;
 
-        // ONLY select restaurant if session is currently on a different restaurant
-        if (currentSessionResId && currentSessionResId !== String(resId)) {
+        // Select restaurant whenever session has no restaurant selected or is on a different one
+        if (resId && String(resId) !== "0" && currentSessionResId !== String(resId)) {
             try {
                 const selectRes = await petpoojaClient({
                     req,

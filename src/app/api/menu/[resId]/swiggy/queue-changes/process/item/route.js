@@ -3,6 +3,7 @@ import dbConnect from "@/lib/dbConnect";
 import MenuSync from "@/model/menu-sync";
 import Menu from "@/model/menu";
 import { NextResponse } from "next/server";
+import { resolveSwiggyCategoryIds } from "@/lib/utils/swiggy-resolve-ids";
 
 export async function POST(req, { params }) {
     try {
@@ -56,6 +57,39 @@ export async function POST(req, { params }) {
         }
 
         let requestPayload = { ...payload };
+
+        if (
+            action === "create" &&
+            (String(requestPayload.categoryId || "").startsWith("temp-") ||
+                String(requestPayload.subCategoryId || "").startsWith("temp-"))
+        ) {
+            const resolved = await resolveSwiggyCategoryIds({
+                resId,
+                req,
+                sync,
+                categoryId: requestPayload.categoryId,
+                categoryName: requestPayload.categoryName,
+                subCategoryId: requestPayload.subCategoryId,
+                subCategoryName: requestPayload.subCategoryName,
+            });
+
+            if (
+                resolved.categoryId !== requestPayload.categoryId ||
+                resolved.subCategoryId !== requestPayload.subCategoryId
+            ) {
+                requestPayload.categoryId = resolved.categoryId;
+                requestPayload.subCategoryId = resolved.subCategoryId;
+                await MenuSync.updateOne(
+                    { _id: syncId, "updated_menu.items.id": payload.id },
+                    {
+                        $set: {
+                            "updated_menu.items.$.categoryId": resolved.categoryId,
+                            "updated_menu.items.$.subCategoryId": resolved.subCategoryId,
+                        },
+                    }
+                );
+            }
+        }
 
         if (action === "create" || action === "update") {
             // Extract image_url and image_id from media array if they exist there

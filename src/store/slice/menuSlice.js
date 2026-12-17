@@ -857,11 +857,7 @@ const menuSlice = createSlice({
                                     }, item);
 
                                     if (existingSub) {
-                                        const duplicateItem = existingSub.items.find(i =>
-                                            i.name?.toLowerCase().trim() === item.name?.toLowerCase().trim() &&
-                                            i.status !== 'delete' && i.status !== 'deleted'
-                                        );
-                                        if (!duplicateItem) {
+                                        if (!existingSub.items.some(i => i.id === item.id)) {
                                             existingSub.items.push(item);
                                         }
                                     }
@@ -953,11 +949,7 @@ const menuSlice = createSlice({
                                         action: existingItemEntry?.action || (String(item.id).startsWith('temp-') ? "create" : "update"),
                                     }, item);
 
-                                    const existingItem = targetSub.items.find(i =>
-                                        i.name?.toLowerCase().trim() === item.name?.toLowerCase().trim() &&
-                                        i.status !== 'delete' && i.status !== 'deleted'
-                                    );
-                                    if (!existingItem) {
+                                    if (!targetSub.items.some(i => i.id === item.id)) {
                                         targetSub.items.push(item);
                                     }
                                 });

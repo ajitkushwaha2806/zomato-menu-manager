@@ -1,15 +1,19 @@
 import { useState } from "react";
-import { Sparkles, Loader2, Zap, CheckSquare, FileSpreadsheet, Download, CheckCircle2 } from "lucide-react";
+import dynamic from "next/dynamic";
+import { Sparkles, Loader2, Zap, CheckSquare, Code2 } from "lucide-react";
 import api from "@/lib/api/axios";
 import { useMenu } from "@/store/hooks/useMenu";
 import useNotification from "@/store/hooks/useNotification";
 import { useProgressiveRender } from "@/hooks/useProgressiveRender";
+
+const ImportDescriptionsJsonModal = dynamic(() => import("./ImportDescriptionsJsonModal"), { ssr: false });
 
 export default function DescriptionEditor({ allItems, updateItem }) {
     const { activeResId, activePlatform, getMenuByResId, queueDescriptionUpdates } = useMenu();
     const notification = useNotification();
     const [isGenerating, setIsGenerating] = useState(false);
     const [isTriggeringPetpooja, setIsTriggeringPetpooja] = useState(false);
+    const [isImportJsonOpen, setIsImportJsonOpen] = useState(false);
     const {
         visibleItems: visibleDescriptions,
         hasMore: hasMoreDescriptions,
@@ -199,6 +203,15 @@ export default function DescriptionEditor({ allItems, updateItem }) {
                     {activePlatform === "petpooja" ? (
                         <div className="flex items-center gap-2">
                             <button
+                                onClick={() => setIsImportJsonOpen(true)}
+                                disabled={isTriggeringPetpooja}
+                                className="flex items-center gap-2 text-sm bg-emerald-50 text-emerald-700 border border-emerald-200 px-3 py-1.5 rounded-lg hover:bg-emerald-100 font-semibold shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
+                                title="Paste Gemini JSON to map & save descriptions"
+                            >
+                                <Code2 size={16} />
+                                Import JSON
+                            </button>
+                            <button
                                 onClick={clearAllDescriptions}
                                 disabled={isTriggeringPetpooja}
                                 className="flex items-center gap-2 text-sm bg-red-50 text-red-600 border border-red-200 px-3 py-1.5 rounded-lg hover:bg-red-100 font-semibold shadow-sm transition-colors disabled:opacity-50"
@@ -217,6 +230,15 @@ export default function DescriptionEditor({ allItems, updateItem }) {
                         </div>
                     ) : (
                         <div className="flex items-center gap-2">
+                            <button
+                                onClick={() => setIsImportJsonOpen(true)}
+                                disabled={isGenerating}
+                                className="flex items-center gap-2 text-sm bg-emerald-50 text-emerald-700 border border-emerald-200 px-3 py-1.5 rounded-lg hover:bg-emerald-100 font-semibold shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
+                                title="Paste Gemini JSON to map & save descriptions"
+                            >
+                                <Code2 size={16} />
+                                Import JSON
+                            </button>
                             <button
                                 onClick={clearAllDescriptions}
                                 disabled={isGenerating}
@@ -297,6 +319,14 @@ export default function DescriptionEditor({ allItems, updateItem }) {
                     </div>
                 )}
             </div>
+            {isImportJsonOpen && (
+                <ImportDescriptionsJsonModal
+                    isOpen={isImportJsonOpen}
+                    onClose={() => setIsImportJsonOpen(false)}
+                    allItems={allItems}
+                    updateItem={updateItem}
+                />
+            )}
         </div>
     );
 }

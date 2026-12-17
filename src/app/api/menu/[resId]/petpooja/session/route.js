@@ -21,14 +21,28 @@ export async function GET(req, { params }) {
 
         let sessionData = sessionRes?.data || sessionRes || {};
 
-        // Only switch restaurant if Petpooja session is currently on a different restaurant
-        if (resId && sessionData?.restaurantId && String(sessionData.restaurantId) !== String(resId)) {
+        // Select restaurant whenever Petpooja has no restaurant selected or is on a different one
+        let targetResId = resId && String(resId) !== "0" ? String(resId) : (sessionData?.restaurantId ? String(sessionData.restaurantId) : null);
+        if (!targetResId) {
+            try {
+                const hierRes = await petpoojaClient({
+                    req,
+                    endpoint: "/api/v1/restaurants/hierarchy",
+                    method: "GET",
+                });
+                const list = Array.isArray(hierRes?.data) ? hierRes.data : (Array.isArray(hierRes) ? hierRes : []);
+                const firstWithId = list.find((r) => r?.id);
+                if (firstWithId?.id) targetResId = String(firstWithId.id);
+            } catch {}
+        }
+
+        if (targetResId && String(sessionData?.restaurantId || "") !== targetResId) {
             try {
                 await petpoojaClient({
                     req,
                     endpoint: "/api/v1/restaurants/select",
                     method: "POST",
-                    data: { restaurant_id: String(resId) },
+                    data: { restaurant_id: targetResId },
                 });
                 const refreshed = await petpoojaClient({
                     req,
@@ -43,7 +57,7 @@ export async function GET(req, { params }) {
 
         const platformSelection = sessionData?.platformSelection || null;
 
-        // 2. Fetch list of available integrated platforms & outlets
+        // 2. Fetch list of available integrated platforms & outlets (do not filter out any outlet type)
         let integrationOutlets = [];
         try {
             const intRes = await petpoojaClient({
@@ -56,83 +70,49 @@ export async function GET(req, { params }) {
             console.warn("Could not fetch /api/v1/menu/trigger/integration-outlets:", intErr?.message);
         }
 
-        // Filter integration outlets to ONLY show Zomato and Swiggy, with Zomato first
-        const allowedOutlets = (Array.isArray(integrationOutlets) ? integrationOutlets : [])
-            .filter((ch) => {
-                const name = ch.name?.toLowerCase() || "";
-                return name.includes("zomato") || name.includes("swiggy");
-            })
+        const allOutlets = (Array.isArray(integrationOutlets) ? integrationOutlets : [])
+            .slice()
             .sort((a, b) => {
-                const aZomato = a.name?.toLowerCase().includes("zomato") ? 0 : 1;
-                const bZomato = b.name?.toLowerCase().includes("zomato") ? 0 : 1;
-                return aZomato - bZomato;
+                const aName = a.name?.toLowerCase() || "";
+                const bName = b.name?.toLowerCase() || "";
+                const rank = (n) => (n.includes("zomato") ? 0 : n.includes("swiggy") ? 1 : 2);
+                return rank(aName) - rank(bName);
             });
 
-        // 3. Determine active platform name by matching with integration outlets
-        let currentClientId = Number(
+        // 3. Determine active platform name by matching with integration outlets (preserve Base Menu when unselected)
+        const currentClientId = Number(
             platformSelection?.client_id ??
             platformSelection?.clientId ??
             platformSelection?.userId
         );
-        let currentMappedId = Number(
+        const currentMappedId = Number(
             platformSelection?.mapped_res_id ??
             platformSelection?.mappedResId ??
             platformSelection?.mappedId
         );
 
-        let hasPlatformSelection = !isNaN(currentClientId) && currentClientId > 0 && !isNaN(currentMappedId) && currentMappedId > 0;
+        const hasPlatformSelection = !isNaN(currentClientId) && currentClientId > 0 && !isNaN(currentMappedId) && currentMappedId > 0;
 
-        // Verify if currently selected platform is one of the allowed platforms (Zomato or Swiggy)
-        const isCurrentAllowed = allowedOutlets.some((ch) =>
-            ch.userId === currentClientId &&
-            (Array.isArray(ch.outlets) && ch.outlets.some((o) => o.mappedId === currentMappedId))
-        );
-
-        // Default set to Zomato if no selection, or if selection is not Zomato/Swiggy
-        const zomatoChannel = allowedOutlets.find((ch) => ch.name?.toLowerCase().includes("zomato"));
-        const zomatoOutlet = zomatoChannel?.outlets?.[0];
-
-        if ((!hasPlatformSelection || !isCurrentAllowed) && zomatoChannel && zomatoOutlet) {
-            try {
-                await petpoojaClient({
-                    req,
-                    endpoint: "/api/v1/menu/platforms/select",
-                    method: "POST",
-                    data: {
-                        client_id: zomatoChannel.userId,
-                        mapped_res_id: zomatoOutlet.mappedId,
-                    },
-                });
-                currentClientId = zomatoChannel.userId;
-                currentMappedId = zomatoOutlet.mappedId;
-                hasPlatformSelection = true;
-            } catch (switchErr) {
-                console.warn("Could not auto-select Zomato as default platform:", switchErr?.message);
-            }
-        }
-
-        let activeMenuPlatform = "Zomato";
+        let activeMenuPlatform = "Base Menu (In-House)";
         if (hasPlatformSelection) {
-            const matchedChannel = allowedOutlets.find((ch) => ch.userId === currentClientId);
+            const matchedChannel = allOutlets.find((ch) => Number(ch.userId) === currentClientId);
             if (matchedChannel) {
-                const matchedOutlet = (matchedChannel.outlets || []).find((o) => o.mappedId === currentMappedId);
+                const matchedOutlet = (matchedChannel.outlets || []).find((o) => Number(o.mappedId) === currentMappedId);
                 if (matchedOutlet && matchedOutlet.restaurantName) {
                     activeMenuPlatform = `${matchedChannel.name} - ${matchedOutlet.restaurantName}`;
                 } else {
                     activeMenuPlatform = matchedChannel.name;
                 }
-            } else if (zomatoChannel) {
-                activeMenuPlatform = zomatoChannel.name;
+            } else {
+                activeMenuPlatform = platformSelection?.restaurant_area_name || platformSelection?.name || "Online Platform";
             }
-        } else if (zomatoChannel) {
-            activeMenuPlatform = zomatoChannel.name;
         }
 
         return NextResponse.json({
             success: true,
             data: {
                 userId: sessionData.userId || null,
-                restaurantId: sessionData.restaurantId || String(resId),
+                restaurantId: sessionData.restaurantId || targetResId || String(resId),
                 platformSelection: hasPlatformSelection ? {
                     clientId: currentClientId,
                     client_id: currentClientId,
@@ -141,8 +121,8 @@ export async function GET(req, { params }) {
                     name: activeMenuPlatform,
                 } : null,
                 activeMenuPlatform: activeMenuPlatform,
-                isBaseMenu: false,
-                integrationOutlets: allowedOutlets,
+                isBaseMenu: !hasPlatformSelection,
+                integrationOutlets: allOutlets,
                 session: sessionData,
             },
         });
