@@ -139,6 +139,10 @@ export async function PUT(req, { params }) {
                     isNewlyUploaded: true,
                 },
             ];
+        } else if (updatedItemData.imageUrl === "" || updatedItemData.imageUrl === null) {
+            currentItem.imageUrl = "";
+            currentItem.image_url = "";
+            currentItem.media = [];
         }
         if (updatedItemData.foodType) {
             currentItem.is_veg = updatedItemData.foodType === "non-veg" ? "NON_VEG" : (updatedItemData.foodType === "egg" ? "EGG" : "VEG");
@@ -153,6 +157,7 @@ export async function PUT(req, { params }) {
             if (updatedItemData.description !== undefined) currentItem.raw.description = updatedItemData.description;
             if (updatedItemData.price !== undefined) currentItem.raw.price = updatedItemData.price;
             if (updatedItemData.imageUrl) currentItem.raw.imageUrl = updatedItemData.imageUrl;
+            else if (updatedItemData.imageUrl === "" || updatedItemData.imageUrl === null) currentItem.raw.imageUrl = "";
             if (updatedItemData.foodType) currentItem.raw.foodType = updatedItemData.foodType;
         }
 

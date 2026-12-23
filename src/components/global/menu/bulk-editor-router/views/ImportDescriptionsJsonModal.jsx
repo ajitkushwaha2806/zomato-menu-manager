@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useEffect } from "react";
+import { useMemo, useState, useEffect, useRef } from "react";
 import {
     Dialog,
     DialogContent,
@@ -21,6 +21,8 @@ import {
     Loader2,
     Save,
     Search,
+    FileUp,
+    Zap,
 } from "lucide-react";
 import { useMenu } from "@/store/hooks/useMenu";
 import useNotification from "@/store/hooks/useNotification";
@@ -169,9 +171,12 @@ export default function ImportDescriptionsJsonModal({
     onClose,
     allItems = [],
     updateItem,
+    activePlatform = "",
+    onTriggerPetpooja = null,
 }) {
     const { saveMenuByResId } = useMenu();
     const notification = useNotification();
+    const fileInputRef = useRef(null);
 
     const [jsonInput, setJsonInput] = useState("");
     const [overwriteExisting, setOverwriteExisting] = useState(true);
@@ -180,6 +185,7 @@ export default function ImportDescriptionsJsonModal({
     const [editedDescriptions, setEditedDescriptions] = useState({});
     const [previewFilter, setPreviewFilter] = useState("");
     const [isSaving, setIsSaving] = useState(false);
+    const [isTriggering, setIsTriggering] = useState(false);
 
     const parsedState = useMemo(() => {
         if (!jsonInput.trim()) return { entries: [], error: null };
@@ -363,6 +369,58 @@ export default function ImportDescriptionsJsonModal({
         }
     };
 
+    const handleFileUpload = (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+            setJsonInput(String(ev.target?.result || ""));
+        };
+        reader.readAsText(file);
+        e.target.value = "";
+    };
+
+    const applyAndTriggerPetpooja = async () => {
+        if (!onTriggerPetpooja) return;
+        const rowsToApply = matchResult.matched.filter((r) => selectedIds.has(r.item.id));
+        if (rowsToApply.length === 0) {
+            notification.error("No descriptions selected to trigger.");
+            return;
+        }
+
+        setIsTriggering(true);
+        try {
+            const overrideMap = new Map();
+            for (const row of rowsToApply) {
+                const finalDesc = (editedDescriptions[row.item.id] ?? row.newDescription ?? "").trim();
+                overrideMap.set(row.item.id, finalDesc);
+                if (finalDesc !== (row.item.description || "").trim()) {
+                    updateItem({
+                        itemId: row.item.id,
+                        updates: { description: finalDesc },
+                    });
+                }
+            }
+
+            const updatedItems = (allItems || []).map((item) => ({
+                id: item.id,
+                name: item.name,
+                description: overrideMap.has(item.id)
+                    ? overrideMap.get(item.id)
+                    : (item.description || ""),
+            }));
+
+            setJsonInput("");
+            setEditedDescriptions({});
+            onClose();
+            await onTriggerPetpooja(updatedItems);
+        } catch (err) {
+            notification.error(err?.message || "Failed to trigger descriptions to Petpooja.");
+        } finally {
+            setIsTriggering(false);
+        }
+    };
+
     return (
         <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
             <DialogContent className="max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
@@ -417,15 +475,34 @@ export default function ImportDescriptionsJsonModal({
                         </div>
                     </div>
 
-                    {/* Step 2: Paste JSON */}
+                    {/* Step 2: Paste or Upload JSON */}
                     <div className="space-y-1.5">
-                        <div className="flex items-center justify-between">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                             <label className="text-xs font-semibold text-slate-700">
-                                Step 2: Paste Gemini JSON Output
+                                Step 2: Paste or Upload JSON Output
                             </label>
-                            <span className="text-[11px] text-slate-400">
-                                Supports [{"{ name, description }"}], {"{ \"Item\": \"Desc\" }"}, or full menu JSON
-                            </span>
+                            <div className="flex items-center gap-2">
+                                <span className="text-[11px] text-slate-400">
+                                    Supports [{"{ name, description }"}], {"{ \"Item\": \"Desc\" }"}, or full menu JSON
+                                </span>
+                                <input
+                                    ref={fileInputRef}
+                                    type="file"
+                                    accept=".json,application/json"
+                                    className="hidden"
+                                    onChange={handleFileUpload}
+                                />
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => fileInputRef.current?.click()}
+                                    className="h-7 text-xs gap-1.5 bg-white"
+                                >
+                                    <FileUp className="h-3.5 w-3.5" />
+                                    Upload .json
+                                </Button>
+                            </div>
                         </div>
                         <textarea
                             value={jsonInput}
@@ -585,26 +662,50 @@ export default function ImportDescriptionsJsonModal({
                 </div>
 
                 <DialogFooter className="border-t pt-3 gap-2">
-                    <Button type="button" variant="outline" onClick={onClose} disabled={isSaving}>
+                    <Button type="button" variant="outline" onClick={onClose} disabled={isSaving || isTriggering}>
                         Cancel
                     </Button>
                     <Button
                         type="button"
                         variant="secondary"
                         onClick={() => applyUpdates(false)}
-                        disabled={selectedIds.size === 0 || isSaving}
+                        disabled={selectedIds.size === 0 || isSaving || isTriggering}
                     >
                         Apply to Editor ({selectedIds.size})
                     </Button>
-                    <Button
-                        type="button"
-                        onClick={() => applyUpdates(true)}
-                        disabled={selectedIds.size === 0 || isSaving}
-                        className="gap-1.5"
-                    >
-                        {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                        {isSaving ? "Saving..." : `Apply & Save (${selectedIds.size})`}
-                    </Button>
+                    {activePlatform === "petpooja" && onTriggerPetpooja ? (
+                        <>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => applyUpdates(true)}
+                                disabled={selectedIds.size === 0 || isSaving || isTriggering}
+                                className="gap-1.5"
+                            >
+                                {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                                {isSaving ? "Saving..." : `Save Only (${selectedIds.size})`}
+                            </Button>
+                            <Button
+                                type="button"
+                                onClick={applyAndTriggerPetpooja}
+                                disabled={selectedIds.size === 0 || isSaving || isTriggering}
+                                className="gap-1.5 bg-orange-600 hover:bg-orange-700 text-white"
+                            >
+                                {isTriggering ? <Loader2 className="h-4 w-4 animate-spin" /> : <Zap className="h-4 w-4" />}
+                                {isTriggering ? "Triggering..." : `Apply & Trigger Petpooja (${selectedIds.size})`}
+                            </Button>
+                        </>
+                    ) : (
+                        <Button
+                            type="button"
+                            onClick={() => applyUpdates(true)}
+                            disabled={selectedIds.size === 0 || isSaving}
+                            className="gap-1.5"
+                        >
+                            {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                            {isSaving ? "Saving..." : `Apply & Save (${selectedIds.size})`}
+                        </Button>
+                    )}
                 </DialogFooter>
             </DialogContent>
         </Dialog>

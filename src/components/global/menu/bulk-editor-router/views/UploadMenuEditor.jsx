@@ -1,8 +1,19 @@
-import React, { useState } from "react";
-import { useDispatch } from "react-redux";
+import React, { useMemo, useRef, useState } from "react";
+import { useDispatch, useSelector } from "react-redux";
 import useNotification from "@/store/hooks/useNotification";
-import { insertFullCategory as dispatchInsertFullCategory } from "@/store/slice/menuSlice";
-import { CheckCircle2, Code2 } from "lucide-react";
+import { importMenuJsonItems } from "@/store/slice/menuSlice";
+import {
+    CheckCircle2,
+    Code2,
+    FileUp,
+    Filter,
+    FolderTree,
+    Layers,
+    SkipForward,
+    AlertCircle,
+    ChevronDown,
+    ChevronRight,
+} from "lucide-react";
 
 const MENU_PARSER_PROMPT = `You are an expert restaurant menu parser. I will upload a restaurant menu (image or PDF).
 
@@ -74,118 +85,524 @@ RETURN ONLY a valid JSON array. No explanation, no markdown. Example:
   }
 ]`;
 
+const normalizeName = (val) =>
+    String(val || "")
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, " ");
+
+const cleanTitle = (str) => {
+    if (!str || typeof str !== "string") return "";
+    return str
+        .replace(/\s*\([^)]*\)/g, "")
+        .replace(/\s*\[[^\]]*\]/g, "")
+        .trim();
+};
+
+const normalizeTitle = (str) => {
+    if (!str || typeof str !== "string") return "";
+    return str
+        .toLowerCase()
+        .trim()
+        .replace(/['"’]/g, "")
+        .replace(/[^a-z0-9]/gi, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+};
+
+const levenshteinDistance = (s1, s2) => {
+    const m = s1.length;
+    const n = s2.length;
+    const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+
+    for (let i = 0; i <= m; i++) dp[i][0] = i;
+    for (let j = 0; j <= n; j++) dp[0][j] = j;
+
+    for (let i = 1; i <= m; i++) {
+        for (let j = 1; j <= n; j++) {
+            if (s1[i - 1] === s2[j - 1]) {
+                dp[i][j] = dp[i - 1][j - 1];
+            } else {
+                dp[i][j] = 1 + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1]);
+            }
+        }
+    }
+    return dp[m][n];
+};
+
+const getMatchScore = (itemName, candidateTitle, minThreshold = 0.75) => {
+    if (!itemName || !candidateTitle) return 0;
+    const s1 = String(itemName).toLowerCase().trim();
+    const s2 = String(candidateTitle).toLowerCase().trim();
+
+    if (s1 === s2) return 1.0;
+
+    const norm1 = normalizeTitle(s1);
+    const norm2 = normalizeTitle(s2);
+    if (norm1 && norm1 === norm2) return 1.0;
+
+    const cleanNorm1 = normalizeTitle(cleanTitle(s1));
+    const cleanNorm2 = normalizeTitle(cleanTitle(s2));
+    if (cleanNorm1 && cleanNorm2 && cleanNorm1 === cleanNorm2) return 0.98;
+
+    const maxLen = Math.max(norm1.length, norm2.length);
+    let levSim = 0;
+    if (maxLen > 0) {
+        const distance = levenshteinDistance(norm1, norm2);
+        levSim = (maxLen - distance) / maxLen;
+    }
+
+    let cleanLevSim = 0;
+    if (cleanNorm1 && cleanNorm2) {
+        const cleanMaxLen = Math.max(cleanNorm1.length, cleanNorm2.length);
+        if (cleanMaxLen >= 3) {
+            const cleanDistance = levenshteinDistance(cleanNorm1, cleanNorm2);
+            cleanLevSim = (cleanMaxLen - cleanDistance) / cleanMaxLen;
+        }
+    }
+
+    const targetA = cleanNorm1 || norm1;
+    const targetB = cleanNorm2 || norm2;
+    const wordsA = targetA.split(/\s+/).filter((w) => w.length > 1);
+    const wordsB = targetB.split(/\s+/).filter((w) => w.length > 1);
+
+    let tokenSim = 0;
+    let containmentScore = 0;
+
+    if (wordsA.length > 0 && wordsB.length > 0) {
+        const setA = new Set(wordsA);
+        const setB = new Set(wordsB);
+        let intersection = 0;
+
+        for (const w of setA) {
+            if (setB.has(w)) {
+                intersection++;
+            } else {
+                for (const wb of setB) {
+                    if (Math.abs(w.length - wb.length) <= 1 && w.length >= 4) {
+                        if (levenshteinDistance(w, wb) <= 1) {
+                            intersection += 0.9;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        tokenSim = (2 * intersection) / (wordsA.length + wordsB.length);
+
+        const minWords = Math.min(wordsA.length, wordsB.length);
+        const maxWords = Math.max(wordsA.length, wordsB.length);
+        const containmentRatio = intersection / minWords;
+
+        if (containmentRatio >= 0.99 && minWords >= 2) {
+            containmentScore = 0.82 + (minWords / maxWords) * 0.15;
+        } else if (containmentRatio >= 0.8 && minWords >= 2) {
+            containmentScore = 0.75 * containmentRatio;
+        }
+    }
+
+    const bestScore = Math.max(levSim, cleanLevSim, tokenSim, containmentScore);
+    if (bestScore >= minThreshold) {
+        return Math.min(1.0, Number(bestScore.toFixed(3)));
+    }
+    return 0;
+};
+
+function stripCodeFences(raw) {
+    const trimmed = String(raw || "").trim();
+    const fenceMatch = trimmed.match(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i);
+    return fenceMatch ? fenceMatch[1].trim() : trimmed;
+}
+
+function groupFlatItems(flatItems) {
+    const catMap = {};
+    flatItems.forEach((item) => {
+        const catName = String(item.category || item.categoryName || item.category_name || "Uncategorized").trim() || "Uncategorized";
+        const subName = String(item.sub_category || item.subCategory || item.subCategoryName || item.sub_category_name || catName).trim() || catName;
+        if (!catMap[catName]) catMap[catName] = {};
+        if (!catMap[catName][subName]) catMap[catName][subName] = [];
+        catMap[catName][subName].push(item);
+    });
+    return Object.entries(catMap).map(([catName, subs]) => ({
+        name: catName,
+        sub_category: Object.entries(subs).map(([subName, items]) => ({
+            name: subName,
+            items,
+        })),
+    }));
+}
+
+function extractCategoriesFromJson(json) {
+    let rawCategories = [];
+
+    if (Array.isArray(json)) {
+        if (json.length > 0 && (json[0].sub_category || json[0].subCategories || json[0].items)) {
+            rawCategories = json;
+        } else {
+            rawCategories = groupFlatItems(json);
+        }
+    } else if (json && typeof json === "object") {
+        if (Array.isArray(json.menu)) {
+            rawCategories = json.menu;
+        } else if (Array.isArray(json.categories)) {
+            rawCategories = json.categories;
+        } else if (Array.isArray(json.items)) {
+            rawCategories = groupFlatItems(json.items);
+        } else if (Array.isArray(json.chain_outputs?.normalized_menu?.category)) {
+            rawCategories = json.chain_outputs.normalized_menu.category;
+        }
+    }
+
+    return rawCategories
+        .map((cat) => {
+            const catName = String(cat.name || cat.category_name || cat.categoryName || "Uncategorized").trim() || "Uncategorized";
+            const rawSubs = Array.isArray(cat.sub_category)
+                ? cat.sub_category
+                : Array.isArray(cat.subCategories)
+                    ? cat.subCategories
+                    : Array.isArray(cat.items)
+                        ? [{ name: catName, items: cat.items }]
+                        : [];
+
+            const sub_category = rawSubs
+                .map((sub) => {
+                    const subName = String(sub.name || sub.sub_category_name || sub.subCategoryName || catName).trim() || catName;
+                    const items = (Array.isArray(sub.items) ? sub.items : []).map((item) => ({
+                        ...item,
+                        name: String(item.name || item.item_name || item.itemName || "").trim(),
+                    })).filter((item) => item.name);
+                    return { ...sub, name: subName, items };
+                })
+                .filter((sub) => sub.items.length > 0);
+
+            return { ...cat, name: catName, sub_category };
+        })
+        .filter((cat) => cat.sub_category.length > 0);
+}
+
+function normalizeImportedItem(item) {
+    const genId = () => `temp-${crypto.randomUUID()}`;
+    const priceVal = Number(
+        item.base_price !== undefined && item.base_price !== null && item.base_price !== ""
+            ? item.base_price
+            : (item.price ?? 0)
+    );
+    return {
+        ...item,
+        id: genId(),
+        price: priceVal,
+        base_price: priceVal,
+        min_price: priceVal,
+        max_price: priceVal,
+        is_veg: item.is_veg || "VEG",
+        description: item.description || "",
+        variants: (item.variants || []).map((v) => ({
+            ...v,
+            property_id: genId(),
+            options: (v.options || []).map((opt) => ({
+                ...opt,
+                option_name: opt.option_name || opt.name || "",
+                option_id: genId(),
+                variant_id: genId(),
+                price: Number(opt.price ?? 0),
+            })),
+        })),
+        addons: item.addons || [],
+        media: item.media || [],
+        packing_charges: item.packing_charges ?? 0,
+    };
+}
+
 export default function UploadMenuEditor() {
     const dispatch = useDispatch();
     const notification = useNotification();
+    const menuData = useSelector((state) => state.menu.menuData);
+    const fileInputRef = useRef(null);
 
     const [jsonText, setJsonText] = useState("");
-    const [jsonImportCount, setJsonImportCount] = useState(null);
+    const [skipExisting, setSkipExisting] = useState(true);
+    const [similarityThreshold, setSimilarityThreshold] = useState(75);
+    const [showSkipped, setShowSkipped] = useState(false);
+    const [deselectedKeys, setDeselectedKeys] = useState(() => new Set());
+    const [forceIncludeKeys, setForceIncludeKeys] = useState(() => new Set());
+    const [collapsedCats, setCollapsedCats] = useState(() => new Set());
+    const [jsonImportResult, setJsonImportResult] = useState(null);
+
+    // Index existing non-deleted items, categories, and subcategories in current menu
+    const existingMenuIndex = useMemo(() => {
+        const itemNames = new Set();
+        const itemNamesList = [];
+        const catNames = new Set();
+        const subNamesByCat = new Map();
+
+        (menuData || []).forEach((cat) => {
+            if (cat?.status === "delete") return;
+            const cKey = normalizeName(cat?.name);
+            if (cKey) {
+                catNames.add(cKey);
+                if (!subNamesByCat.has(cKey)) subNamesByCat.set(cKey, new Set());
+            }
+            (cat?.sub_category || []).forEach((sub) => {
+                if (sub?.status === "delete") return;
+                const sKey = normalizeName(sub?.name);
+                if (cKey && sKey) subNamesByCat.get(cKey).add(sKey);
+                (sub?.items || []).forEach((item) => {
+                    if (item?.status === "delete") return;
+                    const iKey = normalizeName(item?.name);
+                    if (iKey && !itemNames.has(iKey)) {
+                        itemNames.add(iKey);
+                        itemNamesList.push(String(item.name).trim());
+                    }
+                });
+            });
+        });
+
+        return { itemNames, itemNamesList, catNames, subNamesByCat };
+    }, [menuData]);
+
+    // Parse pasted JSON and classify every item as matched (skip) or unmatched (keep)
+    const parsedPreview = useMemo(() => {
+        const cleaned = stripCodeFences(jsonText);
+        if (!cleaned) return { status: "empty" };
+
+        try {
+            const json = JSON.parse(cleaned);
+            const categories = extractCategoriesFromJson(json);
+
+            if (categories.length === 0) {
+                return { status: "error", error: "No categories or items found in the JSON. Check the format." };
+            }
+
+            const thresholdFraction = Math.max(0.5, Math.min(1.0, (similarityThreshold || 75) / 100));
+            const seenInJson = new Set();
+            let totalItems = 0;
+            let unmatchedCount = 0;
+            let skippedExistingCount = 0;
+            let duplicateInJsonCount = 0;
+
+            const annotatedCategories = categories.map((cat, cIdx) => {
+                const cKey = normalizeName(cat.name);
+                const catExists = existingMenuIndex.catNames.has(cKey);
+                const existingSubs = existingMenuIndex.subNamesByCat.get(cKey);
+
+                let catUnmatched = 0;
+                let catSkipped = 0;
+
+                const sub_category = cat.sub_category.map((sub, sIdx) => {
+                    const sKey = normalizeName(sub.name);
+                    const subExists = Boolean(existingSubs && existingSubs.has(sKey));
+
+                    let subUnmatched = 0;
+                    let subSkipped = 0;
+
+                    const items = sub.items.map((item, iIdx) => {
+                        totalItems++;
+                        const iKey = normalizeName(item.name);
+                        const exactExistsInMenu = existingMenuIndex.itemNames.has(iKey);
+
+                        let matchedExistingName = null;
+                        let matchPercent = 0;
+
+                        if (exactExistsInMenu) {
+                            matchedExistingName = item.name;
+                            matchPercent = 100;
+                        } else if (skipExisting && thresholdFraction < 1.0 && existingMenuIndex.itemNamesList.length > 0) {
+                            let bestScore = 0;
+                            let bestCandidate = null;
+                            for (const candidateName of existingMenuIndex.itemNamesList) {
+                                const score = getMatchScore(item.name, candidateName, thresholdFraction);
+                                if (score > bestScore) {
+                                    bestScore = score;
+                                    bestCandidate = candidateName;
+                                    if (bestScore >= 0.99) break;
+                                }
+                            }
+                            if (bestScore >= thresholdFraction) {
+                                matchedExistingName = bestCandidate;
+                                matchPercent = Math.round(bestScore * 100);
+                            }
+                        }
+
+                        const existsInMenu = Boolean(matchedExistingName);
+                        const duplicateInJson = !existsInMenu && seenInJson.has(iKey);
+                        if (!existsInMenu) seenInJson.add(iKey);
+
+                        const shouldSkip = skipExisting && (existsInMenu || duplicateInJson);
+                        if (shouldSkip) {
+                            subSkipped++;
+                            if (existsInMenu) skippedExistingCount++;
+                            else duplicateInJsonCount++;
+                        } else {
+                            subUnmatched++;
+                            unmatchedCount++;
+                        }
+
+                        const uid = `${cIdx}-${sIdx}-${iIdx}-${iKey}`;
+                        return {
+                            uid,
+                            raw: item,
+                            existsInMenu,
+                            exactExistsInMenu,
+                            matchedExistingName,
+                            matchPercent,
+                            duplicateInJson,
+                            willSkip: shouldSkip,
+                        };
+                    });
+
+                    catUnmatched += subUnmatched;
+                    catSkipped += subSkipped;
+
+                    return {
+                        name: sub.name,
+                        subExists,
+                        unmatchedCount: subUnmatched,
+                        skippedCount: subSkipped,
+                        items,
+                    };
+                });
+
+                return {
+                    name: cat.name,
+                    catExists,
+                    unmatchedCount: catUnmatched,
+                    skippedCount: catSkipped,
+                    sub_category,
+                };
+            });
+
+            return {
+                status: "ready",
+                categories: annotatedCategories,
+                totalItems,
+                unmatchedCount,
+                skippedExistingCount,
+                duplicateInJsonCount,
+                totalSkipped: skippedExistingCount + duplicateInJsonCount,
+            };
+        } catch {
+            return { status: "error", error: "Invalid JSON syntax. Please check the pasted JSON." };
+        }
+    }, [jsonText, existingMenuIndex, skipExisting, similarityThreshold]);
+
+    const selectedImportCount = useMemo(() => {
+        if (parsedPreview.status !== "ready") return 0;
+        let count = 0;
+        parsedPreview.categories.forEach((cat) => {
+            cat.sub_category.forEach((sub) => {
+                sub.items.forEach((entry) => {
+                    const isSelected = entry.willSkip
+                        ? forceIncludeKeys.has(entry.uid)
+                        : !deselectedKeys.has(entry.uid);
+                    if (isSelected) count++;
+                });
+            });
+        });
+        return count;
+    }, [parsedPreview, deselectedKeys, forceIncludeKeys]);
+
+    const handleFileUpload = (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+            const text = String(ev.target?.result || "");
+            setJsonText(text);
+            setDeselectedKeys(new Set());
+            setForceIncludeKeys(new Set());
+            setJsonImportResult(null);
+        };
+        reader.readAsText(file);
+        e.target.value = "";
+    };
+
+    const toggleItemSelect = (entry) => {
+        if (entry.willSkip) {
+            setForceIncludeKeys((prev) => {
+                const next = new Set(prev);
+                if (next.has(entry.uid)) next.delete(entry.uid);
+                else next.add(entry.uid);
+                return next;
+            });
+        } else {
+            setDeselectedKeys((prev) => {
+                const next = new Set(prev);
+                if (next.has(entry.uid)) next.delete(entry.uid);
+                else next.add(entry.uid);
+                return next;
+            });
+        }
+    };
+
+    const toggleCategoryCollapse = (catName) => {
+        setCollapsedCats((prev) => {
+            const next = new Set(prev);
+            if (next.has(catName)) next.delete(catName);
+            else next.add(catName);
+            return next;
+        });
+    };
 
     const handleImportJson = () => {
-        if (!jsonText.trim()) {
-            notification.error("Please paste JSON content first.");
+        if (parsedPreview.status !== "ready") {
+            notification.error(parsedPreview.error || "Please paste valid JSON content first.");
             return;
         }
 
-        try {
-            const json = JSON.parse(jsonText);
-            let categories = [];
+        const categoriesToImport = [];
+        let importedItemsCount = 0;
 
-            if (Array.isArray(json)) {
-                if (json.length > 0 && (json[0].sub_category || json[0].items)) {
-                    categories = json;
-                } else {
-                    const catMap = {};
-                    json.forEach((item) => {
-                        const catName = item.category || "Uncategorized";
-                        const subName = item.sub_category || catName;
-                        if (!catMap[catName]) catMap[catName] = {};
-                        if (!catMap[catName][subName]) catMap[catName][subName] = [];
-                        catMap[catName][subName].push(item);
+        parsedPreview.categories.forEach((cat) => {
+            const subCatsToImport = [];
+            cat.sub_category.forEach((sub) => {
+                const itemsToImport = sub.items
+                    .filter((entry) =>
+                        entry.willSkip
+                            ? forceIncludeKeys.has(entry.uid)
+                            : !deselectedKeys.has(entry.uid)
+                    )
+                    .map((entry) => {
+                        importedItemsCount++;
+                        return normalizeImportedItem(entry.raw);
                     });
-                    categories = Object.entries(catMap).map(([catName, subs]) => ({
-                        name: catName,
-                        sub_category: Object.entries(subs).map(([subName, items]) => ({
-                            name: subName,
-                            items,
-                        })),
-                    }));
+
+                if (itemsToImport.length > 0) {
+                    subCatsToImport.push({
+                        name: sub.name,
+                        items: itemsToImport,
+                    });
                 }
-            } else if (json.menu && Array.isArray(json.menu)) {
-                categories = json.menu;
-            } else if (json.categories && Array.isArray(json.categories)) {
-                categories = json.categories;
-            } else if (json.items && Array.isArray(json.items)) {
-                const catMap = {};
-                json.items.forEach((item) => {
-                    const catName = item.category || "Uncategorized";
-                    const subName = item.sub_category || catName;
-                    if (!catMap[catName]) catMap[catName] = {};
-                    if (!catMap[catName][subName]) catMap[catName][subName] = [];
-                    catMap[catName][subName].push(item);
-                });
-                categories = Object.entries(catMap).map(([catName, subs]) => ({
-                    name: catName,
-                    sub_category: Object.entries(subs).map(([subName, items]) => ({
-                        name: subName,
-                        items,
-                    })),
-                }));
-            } else if (json.chain_outputs?.normalized_menu?.category) {
-                categories = json.chain_outputs.normalized_menu.category;
-            }
-
-            if (categories.length === 0) {
-                notification.error("No categories/items found in the JSON. Check the format.");
-                return;
-            }
-
-            let totalItems = 0;
-            const genId = () => `temp-${crypto.randomUUID()}`;
-
-            categories.forEach((cat) => {
-                const mappedCat = {
-                    ...cat,
-                    id: genId(),
-                    sub_category: (cat.sub_category || []).map((sub) => ({
-                        ...sub,
-                        id: genId(),
-                        items: (sub.items || []).map((item) => {
-                            totalItems++;
-                            return {
-                                ...item,
-                                id: genId(),
-                                base_price: item.base_price ?? item.price ?? 0,
-                                is_veg: item.is_veg || "VEG",
-                                description: item.description || "",
-                                variants: (item.variants || []).map((v) => ({
-                                    ...v,
-                                    property_id: genId(),
-                                    options: (v.options || []).map((opt) => ({
-                                        ...opt,
-                                        option_name: opt.option_name || opt.name || "",
-                                        option_id: genId(),
-                                        variant_id: genId(),
-                                        price: opt.price ?? 0,
-                                    })),
-                                })),
-                                addons: item.addons || [],
-                                media: item.media || [],
-                                packing_charges: item.packing_charges ?? 0,
-                            };
-                        }),
-                    })),
-                };
-                dispatch(dispatchInsertFullCategory(mappedCat));
             });
 
-            setJsonImportCount({ categories: categories.length, items: totalItems });
-            notification.success(`Imported ${categories.length} categories with ${totalItems} items.`);
-            setJsonText("");
-        } catch (err) {
-            console.error("JSON parse error:", err);
-            notification.error("Invalid JSON. Please check the format and try again.");
+            if (subCatsToImport.length > 0) {
+                categoriesToImport.push({
+                    name: cat.name,
+                    sub_category: subCatsToImport,
+                });
+            }
+        });
+
+        if (importedItemsCount === 0) {
+            notification.info("No unmatched items selected to import.");
+            return;
         }
+
+        dispatch(importMenuJsonItems({ categories: categoriesToImport }));
+
+        setJsonImportResult({
+            categories: categoriesToImport.length,
+            items: importedItemsCount,
+            skipped: parsedPreview.totalSkipped,
+        });
+        notification.success(
+            `Added ${importedItemsCount} unmatched items across ${categoriesToImport.length} categories` +
+            (parsedPreview.totalSkipped > 0 ? ` (${parsedPreview.totalSkipped} existing skipped)` : "") +
+            "."
+        );
+        setJsonText("");
+        setDeselectedKeys(new Set());
+        setForceIncludeKeys(new Set());
     };
 
     return (
@@ -194,14 +611,14 @@ export default function UploadMenuEditor() {
                 <div>
                     <h2 className="text-xl font-bold text-gray-800">Upload Menu Data (JSON)</h2>
                     <p className="text-sm text-gray-500 mt-1">
-                        Copy the AI prompt, generate menu JSON in Gemini, and paste it below to import directly into your menu.
+                        Paste menu JSON or upload a `.json` file. Automatically keeps unmatched items in their JSON categories &amp; subcategories while skipping items already in your menu.
                     </p>
                 </div>
             </div>
 
             <div className="flex flex-col flex-1 mx-auto w-full gap-4 overflow-y-auto">
                 {/* Step 1: Copy Prompt */}
-                <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm space-y-3">
+                <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm space-y-2.5">
                     <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
                             <span className="w-6 h-6 rounded-full bg-primary text-white text-xs font-bold flex items-center justify-center">1</span>
@@ -219,7 +636,7 @@ export default function UploadMenuEditor() {
                         </button>
                     </div>
                     <p className="text-xs text-gray-500">
-                        Click &quot;Copy Prompt&quot; to copy a pre-built prompt that tells Gemini exactly how to format the menu JSON. The prompt includes all rules for categories, items, variants, pricing, and veg/non-veg classification.
+                        Click &quot;Copy Prompt&quot; to copy a pre-built prompt that tells Gemini exactly how to format the menu JSON with categories, subcategories, variants, and veg/non-veg tags.
                     </p>
                 </div>
 
@@ -239,36 +656,297 @@ export default function UploadMenuEditor() {
                         </button>
                     </div>
                     <p className="text-xs text-gray-500 mt-2">
-                        Paste the prompt in Gemini, upload your menu image/PDF, and let it generate the JSON. Then copy the JSON output.
+                        Paste the prompt in Gemini, upload your menu image/PDF, and copy the JSON output.
                     </p>
                 </div>
 
-                {/* Step 3: Paste JSON */}
+                {/* Step 3: Paste JSON & Preview */}
                 <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm flex flex-col flex-1 gap-3">
-                    <div className="flex items-center gap-2">
-                        <span className="w-6 h-6 rounded-full bg-primary text-white text-xs font-bold flex items-center justify-center">3</span>
-                        <h3 className="text-sm font-bold text-gray-800">Paste the JSON output</h3>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                            <span className="w-6 h-6 rounded-full bg-primary text-white text-xs font-bold flex items-center justify-center">3</span>
+                            <h3 className="text-sm font-bold text-gray-800">Paste JSON or Upload File</h3>
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <input
+                                ref={fileInputRef}
+                                type="file"
+                                accept=".json,application/json"
+                                className="hidden"
+                                onChange={handleFileUpload}
+                            />
+                            <button
+                                type="button"
+                                onClick={() => fileInputRef.current?.click()}
+                                className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 bg-gray-50 text-gray-700 hover:bg-gray-100 transition-colors flex items-center gap-1.5"
+                            >
+                                <FileUp className="w-3.5 h-3.5" />
+                                Upload .json
+                            </button>
+                        </div>
                     </div>
+
                     <textarea
-                        className="flex-1 w-full p-3 border border-gray-300 rounded-xl resize-none focus:ring-2 focus:ring-primary focus:border-transparent outline-none bg-gray-50 text-xs font-mono min-h-[160px]"
+                        className="w-full p-3 border border-gray-300 rounded-xl resize-y focus:ring-2 focus:ring-primary focus:border-transparent outline-none bg-gray-50 text-xs font-mono min-h-[140px] max-h-[260px]"
                         placeholder="Paste the JSON output from Gemini here..."
                         value={jsonText}
-                        onChange={(e) => setJsonText(e.target.value)}
+                        onChange={(e) => {
+                            setJsonText(e.target.value);
+                            setDeselectedKeys(new Set());
+                            setForceIncludeKeys(new Set());
+                            setJsonImportResult(null);
+                        }}
                     />
-                    {jsonImportCount !== null && (
-                        <div className="bg-green-50 border border-green-200 rounded-xl p-3 text-xs text-green-700 flex items-center gap-2">
-                            <CheckCircle2 className="w-4 h-4" />
-                            <span>Successfully imported <strong>{jsonImportCount.categories}</strong> categories with <strong>{jsonImportCount.items}</strong> items into your menu.</span>
+
+                    {/* Mode & Similarity Threshold */}
+                    <div className="flex flex-col gap-2.5 px-3.5 py-3 rounded-xl bg-slate-50 border border-slate-200">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                            <label className="flex items-center gap-2.5 cursor-pointer select-none">
+                                <input
+                                    type="checkbox"
+                                    checked={skipExisting}
+                                    onChange={(e) => setSkipExisting(e.target.checked)}
+                                    className="w-4 h-4 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
+                                />
+                                <span className="text-xs font-semibold text-gray-800 flex items-center gap-1.5">
+                                    <Filter className="w-3.5 h-3.5 text-emerald-600" />
+                                    Keep unmatched items only (skip items already in menu)
+                                </span>
+                            </label>
+                            <span className="text-[11px] text-gray-500">
+                                Preserves exact category &amp; subcategory structure from JSON
+                            </span>
+                        </div>
+
+                        {skipExisting && (
+                            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200/80">
+                                <div className="flex items-center gap-2">
+                                    <span className="text-[11px] font-semibold text-gray-700">
+                                        Skip if similarity ≥
+                                    </span>
+                                    <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[11px] font-bold">
+                                        {similarityThreshold}%{similarityThreshold === 100 ? " (Exact)" : " (Fuzzy)"}
+                                    </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <input
+                                        type="range"
+                                        min={60}
+                                        max={100}
+                                        step={5}
+                                        value={similarityThreshold}
+                                        onChange={(e) => {
+                                            setSimilarityThreshold(Number(e.target.value));
+                                            setForceIncludeKeys(new Set());
+                                        }}
+                                        className="w-28 accent-amber-600 cursor-pointer"
+                                    />
+                                    <div className="flex items-center gap-1">
+                                        {[70, 75, 80, 90, 100].map((preset) => (
+                                            <button
+                                                key={preset}
+                                                type="button"
+                                                onClick={() => {
+                                                    setSimilarityThreshold(preset);
+                                                    setForceIncludeKeys(new Set());
+                                                }}
+                                                className={`px-2 py-0.5 rounded text-[10px] font-semibold border transition-colors ${
+                                                    similarityThreshold === preset
+                                                        ? "bg-amber-600 text-white border-amber-600"
+                                                        : "bg-white text-gray-600 border-gray-200 hover:bg-gray-100"
+                                                }`}
+                                            >
+                                                {preset === 100 ? "Exact" : `${preset}%`}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Error banner */}
+                    {parsedPreview.status === "error" && (
+                        <div className="bg-red-50 border border-red-200 rounded-xl p-3 text-xs text-red-700 flex items-center gap-2">
+                            <AlertCircle className="w-4 h-4 shrink-0" />
+                            <span>{parsedPreview.error}</span>
                         </div>
                     )}
+
+                    {/* Live Diff Preview */}
+                    {parsedPreview.status === "ready" && (
+                        <div className="border border-gray-200 rounded-xl overflow-hidden bg-white">
+                            <div className="px-3.5 py-2.5 bg-gray-50 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-2 text-xs">
+                                    <span className="px-2 py-0.5 rounded-md bg-white border border-gray-200 font-semibold text-gray-700">
+                                        Total: {parsedPreview.totalItems}
+                                    </span>
+                                    <span className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 font-semibold text-emerald-700">
+                                        Unmatched (To Add): {selectedImportCount}
+                                    </span>
+                                    {skipExisting && (
+                                        <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 font-semibold text-amber-700 flex items-center gap-1">
+                                            <SkipForward className="w-3 h-3" />
+                                            Skipped (Already in Menu): {parsedPreview.totalSkipped}
+                                        </span>
+                                    )}
+                                </div>
+                                {parsedPreview.totalSkipped > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowSkipped((prev) => !prev)}
+                                        className="text-[11px] font-semibold text-gray-600 hover:text-gray-900 underline"
+                                    >
+                                        {showSkipped ? "Hide skipped items" : `Show ${parsedPreview.totalSkipped} skipped items`}
+                                    </button>
+                                )}
+                            </div>
+
+                            <div className="max-h-[300px] overflow-y-auto divide-y divide-gray-100">
+                                {parsedPreview.categories.map((cat) => {
+                                    if (cat.unmatchedCount === 0 && !showSkipped) return null;
+                                    const isCollapsed = collapsedCats.has(cat.name);
+
+                                    return (
+                                        <div key={cat.name} className="p-3">
+                                            <button
+                                                type="button"
+                                                onClick={() => toggleCategoryCollapse(cat.name)}
+                                                className="w-full flex items-center justify-between text-left"
+                                            >
+                                                <div className="flex items-center gap-2">
+                                                    {isCollapsed ? (
+                                                        <ChevronRight className="w-4 h-4 text-gray-400" />
+                                                    ) : (
+                                                        <ChevronDown className="w-4 h-4 text-gray-400" />
+                                                    )}
+                                                    <FolderTree className="w-4 h-4 text-primary" />
+                                                    <span className="text-xs font-bold text-gray-800">{cat.name}</span>
+                                                    <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${cat.catExists ? "bg-blue-50 text-blue-700" : "bg-emerald-50 text-emerald-700"}`}>
+                                                        {cat.catExists ? "Existing Category" : "New Category"}
+                                                    </span>
+                                                </div>
+                                                <div className="flex items-center gap-2 text-[11px]">
+                                                    <span className="text-emerald-700 font-semibold">{cat.unmatchedCount} new</span>
+                                                    {cat.skippedCount > 0 && (
+                                                        <span className="text-gray-400">{cat.skippedCount} skipped</span>
+                                                    )}
+                                                </div>
+                                            </button>
+
+                                            {!isCollapsed && (
+                                                <div className="mt-2 pl-6 space-y-2.5">
+                                                    {cat.sub_category.map((sub) => {
+                                                        if (sub.unmatchedCount === 0 && !showSkipped) return null;
+                                                        return (
+                                                            <div key={sub.name} className="border-l-2 border-gray-200 pl-3 space-y-1">
+                                                                <div className="flex items-center gap-2">
+                                                                    <Layers className="w-3.5 h-3.5 text-gray-400" />
+                                                                    <span className="text-[11px] font-semibold text-gray-700">{sub.name}</span>
+                                                                    <span className={`text-[10px] px-1.5 py-0.5 rounded ${sub.subExists ? "bg-blue-50 text-blue-600" : "bg-emerald-50 text-emerald-600"}`}>
+                                                                        {sub.subExists ? "Existing Subcategory" : "New Subcategory"}
+                                                                    </span>
+                                                                </div>
+
+                                                                <div className="space-y-1 pt-0.5">
+                                                                    {sub.items.map((entry) => {
+                                                                        if (entry.willSkip && !showSkipped) return null;
+                                                                        const isChecked = entry.willSkip
+                                                                            ? forceIncludeKeys.has(entry.uid)
+                                                                            : !deselectedKeys.has(entry.uid);
+                                                                        const price = entry.raw.base_price ?? entry.raw.price ?? 0;
+                                                                        const vegFlag = String(entry.raw.is_veg || "VEG").toUpperCase();
+
+                                                                        return (
+                                                                            <div
+                                                                                key={entry.uid}
+                                                                                className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs ${
+                                                                                    entry.willSkip && !isChecked
+                                                                                        ? "bg-gray-50 text-gray-400"
+                                                                                        : "bg-emerald-50/40 border border-emerald-100 text-gray-800"
+                                                                                }`}
+                                                                            >
+                                                                                <div className="flex items-center gap-2 min-w-0">
+                                                                                    <input
+                                                                                        type="checkbox"
+                                                                                        checked={isChecked}
+                                                                                        onChange={() => toggleItemSelect(entry)}
+                                                                                        title={entry.willSkip ? "Check to include anyway" : "Uncheck to skip"}
+                                                                                        className="w-3.5 h-3.5 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
+                                                                                    />
+                                                                                    <span
+                                                                                        className={`w-2 h-2 rounded-full shrink-0 ${
+                                                                                            vegFlag === "NON_VEG" || vegFlag === "NON-VEG"
+                                                                                                ? "bg-red-500"
+                                                                                                : vegFlag === "EGG"
+                                                                                                    ? "bg-amber-500"
+                                                                                                    : "bg-emerald-500"
+                                                                                        }`}
+                                                                                    />
+                                                                                    <span className={`truncate font-medium ${entry.willSkip && !isChecked ? "line-through" : ""}`}>
+                                                                                        {entry.raw.name}
+                                                                                    </span>
+                                                                                    {Array.isArray(entry.raw.variants) && entry.raw.variants.length > 0 && (
+                                                                                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-white border border-gray-200 text-gray-500 shrink-0">
+                                                                                            Variants
+                                                                                        </span>
+                                                                                    )}
+                                                                                </div>
+                                                                                <div className="flex items-center gap-2 shrink-0 ml-2">
+                                                                                    {entry.willSkip && (
+                                                                                        <span
+                                                                                            className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100/70 text-amber-800 font-medium max-w-[220px] truncate"
+                                                                                            title={entry.matchedExistingName ? `Matched "${entry.matchedExistingName}" (${entry.matchPercent}%)` : "Duplicate in JSON"}
+                                                                                        >
+                                                                                            {entry.exactExistsInMenu
+                                                                                                ? "Exact match"
+                                                                                                : entry.existsInMenu
+                                                                                                    ? `~${entry.matchPercent}%: ${entry.matchedExistingName}`
+                                                                                                    : "Duplicate in JSON"}
+                                                                                        </span>
+                                                                                    )}
+                                                                                    <span className="font-semibold">₹{price}</span>
+                                                                                </div>
+                                                                            </div>
+                                                                        );
+                                                                    })}
+                                                                </div>
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    )}
+
+                    {jsonImportResult !== null && (
+                        <div className="bg-green-50 border border-green-200 rounded-xl p-3 text-xs text-green-700 flex items-center gap-2">
+                            <CheckCircle2 className="w-4 h-4 shrink-0" />
+                            <span>
+                                Added <strong>{jsonImportResult.items}</strong> items across{" "}
+                                <strong>{jsonImportResult.categories}</strong> categories
+                                {jsonImportResult.skipped > 0 ? (
+                                    <> (skipped <strong>{jsonImportResult.skipped}</strong> existing items)</>
+                                ) : null}
+                                .
+                            </span>
+                        </div>
+                    )}
+
                     <div className="flex justify-end">
                         <button
                             onClick={handleImportJson}
-                            disabled={!jsonText.trim()}
+                            disabled={parsedPreview.status !== "ready" || selectedImportCount === 0}
                             className="bg-emerald-600 text-white px-5 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 hover:bg-emerald-700 disabled:opacity-50 transition-colors shadow-sm"
                         >
                             <Code2 className="w-4 h-4" />
-                            Import JSON to Menu
+                            {skipExisting
+                                ? `Add ${selectedImportCount} Unmatched Item${selectedImportCount === 1 ? "" : "s"} to Menu`
+                                : `Import ${selectedImportCount} Item${selectedImportCount === 1 ? "" : "s"} to Menu`}
                         </button>
                     </div>
                 </div>

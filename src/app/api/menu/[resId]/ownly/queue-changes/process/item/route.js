@@ -285,7 +285,16 @@ export async function POST(req, { params }) {
                 }
             } else {
                 // 2. If payload has an external image URL that needs uploading to Ownly storage
-                let finalImageUrl = payload.imageUrl || payload.image_url || (Array.isArray(payload.media) && payload.media[0]?.url) || currentItem?.imageUrl || "";
+                const isImageExplicitlyRemoved =
+                    payload.imageUrl === "" ||
+                    payload.imageUrl === null ||
+                    payload.image_url === "" ||
+                    payload.image_url === null ||
+                    (Array.isArray(payload.media) && payload.media.length === 0 && !payload.imageUrl && !payload.image_url);
+
+                let finalImageUrl = isImageExplicitlyRemoved
+                    ? ""
+                    : (payload.imageUrl || payload.image_url || (Array.isArray(payload.media) && payload.media[0]?.url) || currentItem?.imageUrl || "");
 
                 const isExternalImage = finalImageUrl && finalImageUrl.startsWith("http") && !finalImageUrl.includes("storage.googleapis.com");
                 if (isExternalImage) {
@@ -608,6 +617,13 @@ export async function POST(req, { params }) {
                                 isNewlyUploaded: true,
                             },
                         ];
+                    } else if (isImageExplicitlyRemoved) {
+                        currentItem.imageUrl = "";
+                        currentItem.image_url = "";
+                        currentItem.media = [];
+                        if (currentItem.raw && typeof currentItem.raw === "object") {
+                            currentItem.raw.imageUrl = "";
+                        }
                     }
                     if (updatedItemData.foodType) {
                         currentItem.is_veg = updatedItemData.foodType === "non-veg" ? "NON_VEG" : (updatedItemData.foodType === "egg" ? "EGG" : "VEG");

@@ -353,6 +353,97 @@ const menuSlice = createSlice({
             // We just need to append it.
             state.menuData.push(action.payload);
         },
+        importMenuJsonItems: (state, action) => {
+            if (state.activePlatform === 'petpooja') return;
+            if (!Array.isArray(state.menuData)) state.menuData = [];
+
+            const normalizeName = (val) => String(val || "").trim().toLowerCase().replace(/\s+/g, " ");
+            const { categories = [] } = action.payload || {};
+
+            categories.forEach((cat) => {
+                const subCats = Array.isArray(cat.sub_category) ? cat.sub_category : [];
+                const hasAnyItems = subCats.some((sub) => Array.isArray(sub.items) && sub.items.length > 0);
+                if (!hasAnyItems) return;
+
+                const catName = String(cat.name || "Uncategorized").trim() || "Uncategorized";
+                let targetCat = state.menuData.find(
+                    (c) => c.status !== "delete" && normalizeName(c.name) === normalizeName(catName)
+                );
+
+                if (!targetCat) {
+                    targetCat = {
+                        id: "temp-" + crypto.randomUUID(),
+                        name: catName,
+                        sub_category: [],
+                    };
+                    state.menuData.push(targetCat);
+                    upsertUpdatedMenuEntry(state.updated_menu.categories, {
+                        id: targetCat.id,
+                        name: targetCat.name,
+                        action: "create",
+                    });
+                }
+
+                if (!Array.isArray(targetCat.sub_category)) targetCat.sub_category = [];
+
+                subCats.forEach((sub) => {
+                    const subItems = Array.isArray(sub.items) ? sub.items : [];
+                    if (subItems.length === 0) return;
+
+                    const subName = String(sub.name || catName).trim() || catName;
+                    let targetSub = targetCat.sub_category.find(
+                        (s) => s.status !== "delete" && normalizeName(s.name) === normalizeName(subName)
+                    );
+
+                    if (!targetSub) {
+                        targetSub = {
+                            id: "temp-" + crypto.randomUUID(),
+                            name: subName,
+                            items: [],
+                        };
+                        targetCat.sub_category.push(targetSub);
+                        upsertUpdatedMenuEntry(state.updated_menu.sub_categories, {
+                            id: targetSub.id,
+                            categoryId: targetCat.id,
+                            name: targetSub.name,
+                            action: "create",
+                        });
+                    }
+
+                    if (!Array.isArray(targetSub.items)) targetSub.items = [];
+
+                    subItems.forEach((item) => {
+                        const newItemId =
+                            item.id && String(item.id).startsWith("temp-")
+                                ? item.id
+                                : "temp-" + crypto.randomUUID();
+                        const priceVal = Number(
+                            item.base_price !== undefined && item.base_price !== null && item.base_price !== ""
+                                ? item.base_price
+                                : (item.price ?? 0)
+                        );
+                        const newItem = {
+                            ...item,
+                            id: newItemId,
+                            price: priceVal,
+                            base_price: priceVal,
+                            min_price: priceVal,
+                            max_price: priceVal,
+                        };
+                        targetSub.items.push(newItem);
+                        upsertUpdatedMenuEntry(state.updated_menu.items, {
+                            ...newItem,
+                            id: newItemId,
+                            categoryId: targetCat.id,
+                            categoryName: targetCat.name,
+                            subCategoryId: targetSub.id,
+                            subCategoryName: targetSub.name,
+                            action: "create",
+                        });
+                    });
+                });
+            });
+        },
         updateCategory: (state, action) => {
             if (state.activePlatform === 'petpooja') return;
             const { categoryId, data } = action.payload;
@@ -1649,6 +1740,7 @@ export const {
     // Category actions
     addCategory,
     insertFullCategory,
+    importMenuJsonItems,
     updateCategory,
     deleteCategory,
     addSubCategory,

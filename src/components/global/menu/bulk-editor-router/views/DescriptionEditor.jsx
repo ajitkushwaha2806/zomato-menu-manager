@@ -30,11 +30,12 @@ export default function DescriptionEditor({ allItems, updateItem }) {
         );
     }
 
-    const triggerPetpoojaDescription = async () => {
+    const triggerPetpoojaDescription = async (itemsOverride = null) => {
         setIsTriggeringPetpooja(true);
         try {
+            const sourceItems = Array.isArray(itemsOverride) ? itemsOverride : (allItems || []);
             const { data } = await api.post(`/api/menu/${activeResId}/petpooja/description-sheet`, {
-                items: (allItems || []).map((item) => ({
+                items: sourceItems.map((item) => ({
                     id: item.id,
                     name: item.name,
                     description: item.description || "",
@@ -206,10 +207,10 @@ export default function DescriptionEditor({ allItems, updateItem }) {
                                 onClick={() => setIsImportJsonOpen(true)}
                                 disabled={isTriggeringPetpooja}
                                 className="flex items-center gap-2 text-sm bg-emerald-50 text-emerald-700 border border-emerald-200 px-3 py-1.5 rounded-lg hover:bg-emerald-100 font-semibold shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
-                                title="Paste Gemini JSON to map & save descriptions"
+                                title="Upload or paste JSON descriptions, then save or trigger to Petpooja"
                             >
                                 <Code2 size={16} />
-                                Import JSON
+                                Upload JSON
                             </button>
                             <button
                                 onClick={clearAllDescriptions}
@@ -219,7 +220,7 @@ export default function DescriptionEditor({ allItems, updateItem }) {
                                 Clear all
                             </button>
                             <button
-                                onClick={triggerPetpoojaDescription}
+                                onClick={() => triggerPetpoojaDescription()}
                                 disabled={isTriggeringPetpooja}
                                 className="flex items-center gap-2 text-sm bg-orange-600 hover:bg-orange-700 active:scale-95 text-white px-4 py-1.5 rounded-lg font-semibold shadow-sm transition-all disabled:opacity-50 cursor-pointer"
                                 title="Fetches Petpooja base sheet, populates descriptions, and imports directly into Petpooja"
@@ -325,6 +326,8 @@ export default function DescriptionEditor({ allItems, updateItem }) {
                     onClose={() => setIsImportJsonOpen(false)}
                     allItems={allItems}
                     updateItem={updateItem}
+                    activePlatform={activePlatform}
+                    onTriggerPetpooja={activePlatform === "petpooja" ? triggerPetpoojaDescription : null}
                 />
             )}
         </div>

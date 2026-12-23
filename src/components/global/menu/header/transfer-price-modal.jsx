@@ -24,7 +24,9 @@ import {
     Layers,
     Equal,
     Sparkles,
-    Target
+    Target,
+    Download,
+    AlertCircle
 } from "lucide-react";
 import { MenuService } from "@/services/menu";
 import { useMenu } from "@/store/hooks/useMenu";
@@ -117,25 +119,137 @@ function cleanPrice(priceVal) {
     return isNaN(parsed) ? 0 : parsed;
 }
 
-// Simple CSV parser supporting multiline quotes
-function parseCSVToItems(text) {
-    const lines = text.split(/\r?\n/).filter((l) => l.trim());
-    if (lines.length < 2) return [];
+function parseCsvRows(text) {
+    const rows = [];
+    let currentRow = [];
+    let currentCell = "";
+    let insideQuotes = false;
 
-    const header = lines[0].split(",").map((h) => h.trim().toLowerCase().replace(/[^a-z0-9]/g, ""));
-    const nameIdx = header.findIndex((h) => h.includes("item") || h.includes("name") || h.includes("title") || h.includes("dish"));
-    const priceIdx = header.findIndex((h) => h.includes("price") || h.includes("rate") || h.includes("cost") || h.includes("amount"));
+    for (let i = 0; i < text.length; i++) {
+        const char = text[i];
+        const nextChar = text[i + 1];
 
-    const items = [];
-    for (let i = 1; i < lines.length; i++) {
-        const parts = lines[i].split(",");
-        const name = parts[nameIdx >= 0 ? nameIdx : 0]?.trim();
-        const price = cleanPrice(parts[priceIdx >= 0 ? priceIdx : 1]);
-        if (name) {
-            items.push({ name, base_price: price, variants: [] });
+        if (insideQuotes) {
+            if (char === '"') {
+                if (nextChar === '"') {
+                    currentCell += '"';
+                    i++;
+                } else {
+                    insideQuotes = false;
+                }
+            } else {
+                currentCell += char;
+            }
+        } else {
+            if (char === '"') {
+                insideQuotes = true;
+            } else if (char === ",") {
+                currentRow.push(currentCell);
+                currentCell = "";
+            } else if (char === "\r") {
+                if (nextChar === "\n") i++;
+                currentRow.push(currentCell);
+                rows.push(currentRow);
+                currentRow = [];
+                currentCell = "";
+            } else if (char === "\n") {
+                currentRow.push(currentCell);
+                rows.push(currentRow);
+                currentRow = [];
+                currentCell = "";
+            } else {
+                currentCell += char;
+            }
         }
     }
-    return items;
+
+    if (currentRow.length > 0 || currentCell !== "") {
+        currentRow.push(currentCell);
+        rows.push(currentRow);
+    }
+
+    return rows.filter((r) => r.some((cell) => String(cell || "").trim() !== ""));
+}
+
+function escapeCsvCell(value) {
+    if (value === null || value === undefined) return "";
+    const str = String(value);
+    if (/[",\r\n]/.test(str)) {
+        return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+}
+
+// Variant-aware CSV parser supporting quoted cells and multi-row or simple price sheets
+function parseCSVToItems(text) {
+    const rows = parseCsvRows(String(text || "").replace(/^\uFEFF/, ""));
+    if (rows.length < 2) return [];
+
+    const header = rows[0].map((h) => h.trim().toLowerCase().replace(/[^a-z0-9]/g, ""));
+    const findCol = (preds) => header.findIndex((h) => preds.some((p) => p(h)));
+
+    const nameIdx = findCol([
+        (h) => h === "itemname" || h === "name" || h === "dishname" || h === "onlinename",
+        (h) => h.includes("item") || h.includes("name") || h.includes("title") || h.includes("dish"),
+    ]);
+    const basePriceIdx = findCol([
+        (h) => h === "baseprice" || h === "price",
+        (h) => (h.includes("price") || h.includes("rate") || h.includes("cost") || h.includes("amount")) && !h.includes("variation") && !h.includes("variant"),
+    ]);
+    const varGroupIdx = findCol([
+        (h) => h === "variantgroup" || h === "variationgroupname" || h === "propertyname",
+        (h) => (h.includes("variant") || h.includes("variation")) && h.includes("group"),
+    ]);
+    const varNameIdx = findCol([
+        (h) => h === "variantname" || h === "variation" || h === "optionname",
+        (h) => (h.includes("variant") || h.includes("variation")) && !h.includes("group") && !h.includes("price") && !h.includes("sap") && !h.includes("pack"),
+    ]);
+    const varPriceIdx = findCol([
+        (h) => h === "variantprice" || h === "variationprice",
+        (h) => (h.includes("variant") || h.includes("variation")) && h.includes("price"),
+    ]);
+
+    const itemsMap = new Map();
+
+    for (let i = 1; i < rows.length; i++) {
+        const parts = rows[i];
+        const rawName = parts[nameIdx >= 0 ? nameIdx : 0]?.trim();
+        if (!rawName) continue;
+
+        const key = rawName.toLowerCase();
+        if (!itemsMap.has(key)) {
+            const rawBase = basePriceIdx >= 0 ? parts[basePriceIdx] : parts[1];
+            const basePrice = rawBase !== undefined && String(rawBase).trim() !== "" ? cleanPrice(rawBase) : 0;
+            itemsMap.set(key, {
+                name: rawName,
+                base_price: basePrice,
+                variants: [],
+            });
+        }
+
+        const itemEntry = itemsMap.get(key);
+        const varName = varNameIdx >= 0 ? parts[varNameIdx]?.trim() : "";
+        const rawVarPrice = varPriceIdx >= 0 ? parts[varPriceIdx] : "";
+
+        if (varName && String(rawVarPrice ?? "").trim() !== "") {
+            const groupName = (varGroupIdx >= 0 ? parts[varGroupIdx]?.trim() : "") || "Variation";
+            const varPrice = cleanPrice(rawVarPrice);
+            let group = itemEntry.variants.find(
+                (vg) => vg.property_name.toLowerCase() === groupName.toLowerCase()
+            );
+            if (!group) {
+                group = { property_name: groupName, options: [] };
+                itemEntry.variants.push(group);
+            }
+            group.options.push({
+                option_name: varName,
+                name: varName,
+                price: varPrice,
+            });
+        }
+    }
+
+    return Array.from(itemsMap.values());
 }
 
 export default function TransferPriceModal({ isOpen, onClose }) {
@@ -151,6 +265,7 @@ export default function TransferPriceModal({ isOpen, onClose }) {
     const [isFetching, setIsFetching] = useState(false);
 
     const [matchedItems, setMatchedItems] = useState([]);
+    const [unmatchedItems, setUnmatchedItems] = useState([]);
     const [selectedMatches, setSelectedMatches] = useState(new Set());
     const [filterTab, setFilterTab] = useState("all"); // 'all', 'diff', 'same'
     const [searchQuery, setSearchQuery] = useState("");
@@ -190,10 +305,15 @@ export default function TransferPriceModal({ isOpen, onClose }) {
         setRawTargetItems(tItems);
 
         const matches = [];
+        const unmatched = [];
         const initiallySelected = new Set();
 
         localItems.forEach((localItem) => {
             const matchResult = findBestMatch(localItem.name, tItems, currentMatchMode, 0.4);
+            if (!matchResult) {
+                unmatched.push(localItem);
+                return;
+            }
             if (matchResult) {
                 const tItem = matchResult.item;
 
@@ -417,8 +537,8 @@ export default function TransferPriceModal({ isOpen, onClose }) {
                     isPriceMatched: !hasPriceDiff, // true when price is identical
                 });
 
-                // Auto-select items that actually have price differences
-                if (hasPriceDiff) {
+                // Auto-select ONLY exact matches with price differences; fuzzy matches require manual selection
+                if (hasPriceDiff && matchResult.isExact) {
                     initiallySelected.add(localItem.id);
                 }
             }
@@ -442,11 +562,12 @@ export default function TransferPriceModal({ isOpen, onClose }) {
         });
 
         setMatchedItems(matches);
+        setUnmatchedItems(unmatched);
         setSelectedMatches((prev) => {
             if (prev.size === 0) return initiallySelected;
             const newSet = new Set();
             matches.forEach((m) => {
-                if (prev.has(m.localId) || m.hasPriceDiff) {
+                if (prev.has(m.localId) || (m.hasPriceDiff && m.isExact)) {
                     newSet.add(m.localId);
                 }
             });
@@ -636,6 +757,88 @@ export default function TransferPriceModal({ isOpen, onClose }) {
         handleClose();
     };
 
+    // Combine truly unmatched items + unselected fuzzy matches so any unapplied item can be exported for manual update
+    const csvExportItems = useMemo(() => {
+        const unselectedFuzzy = (matchedItems || [])
+            .filter((m) => !m.isExact && !selectedMatches.has(m.localId))
+            .map((m) => ({
+                id: m.localId,
+                name: m.localName,
+                categoryName: m.categoryName,
+                subCategoryName: m.subCategoryName,
+                base_price: m.localPrice,
+                variants: m.localVariants || [],
+            }));
+        return [...(unmatchedItems || []), ...unselectedFuzzy];
+    }, [unmatchedItems, matchedItems, selectedMatches]);
+
+    const handleDownloadUnmatchedCsv = () => {
+        if (!csvExportItems || csvExportItems.length === 0) {
+            notification.info("No unmatched or unselected items to download.");
+            return;
+        }
+
+        const headers = [
+            "Category",
+            "Sub Category",
+            "Item Name",
+            "Base Price",
+            "Variant Group",
+            "Variant Name",
+            "Variant Price",
+        ];
+        const rows = [];
+
+        csvExportItems.forEach((item) => {
+            const cat = item.categoryName || "";
+            const sub = item.subCategoryName || "";
+            const itemName = item.name || "";
+            const basePrice = cleanPrice(item.base_price ?? item.price ?? 0);
+            const variants = Array.isArray(item.variants) ? item.variants : [];
+
+            let emittedVariant = false;
+            variants.forEach((group) => {
+                const groupName = group?.property_name || group?.group_name || group?.name || "Variation";
+                const opts = Array.isArray(group?.options) ? group.options : [];
+                opts.forEach((opt) => {
+                    const optName = opt?.option_name || opt?.name || opt?.title || "";
+                    if (!optName) return;
+                    rows.push([
+                        cat,
+                        sub,
+                        itemName,
+                        basePrice,
+                        groupName,
+                        optName,
+                        cleanPrice(opt?.price ?? opt?.base_price ?? 0),
+                    ]);
+                    emittedVariant = true;
+                });
+            });
+
+            if (!emittedVariant) {
+                rows.push([cat, sub, itemName, basePrice, "", "", ""]);
+            }
+        });
+
+        const csvContent = [
+            headers.map(escapeCsvCell).join(","),
+            ...rows.map((r) => r.map(escapeCsvCell).join(",")),
+        ].join("\n");
+
+        const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.setAttribute("download", `unmatched_items_prices_${new Date().toISOString().split("T")[0]}.csv`);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+
+        notification.success(`Downloaded ${csvExportItems.length} unmatched/unselected items (${rows.length} CSV rows)!`);
+    };
+
     const handleClose = () => {
         setStep(1);
         setTargetResId("");
@@ -643,6 +846,7 @@ export default function TransferPriceModal({ isOpen, onClose }) {
         setUploadedFileItems([]);
         setRawTargetItems([]);
         setMatchedItems([]);
+        setUnmatchedItems([]);
         setSelectedMatches(new Set());
         setFilterTab("all");
         setMatchTypeFilter("all");
@@ -982,6 +1186,28 @@ export default function TransferPriceModal({ isOpen, onClose }) {
                                 )}
                             </div>
 
+                            {/* Unmatched Items Banner with CSV Download */}
+                            {csvExportItems.length > 0 && (
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-2.5 bg-amber-50/90 border border-amber-200 rounded-xl text-xs">
+                                    <div className="flex items-center gap-2 text-amber-900">
+                                        <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                                        <span>
+                                            <strong>{csvExportItems.length}</strong> unmatched / unselected item{csvExportItems.length !== 1 ? "s" : ""} (fuzzy matches start unchecked — select only correct ones). Download CSV, update, and re-upload in Step 1.
+                                        </span>
+                                    </div>
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={handleDownloadUnmatchedCsv}
+                                        className="h-7 px-2.5 text-xs bg-white border-amber-300 text-amber-900 hover:bg-amber-100 shrink-0 gap-1.5 font-semibold"
+                                    >
+                                        <Download className="w-3.5 h-3.5" />
+                                        Download Unmatched CSV ({csvExportItems.length})
+                                    </Button>
+                                </div>
+                            )}
+
                             {/* Summary Stats & Filter Tabs */}
                             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
                                 {/* Filter Tabs */}
@@ -1235,6 +1461,18 @@ export default function TransferPriceModal({ isOpen, onClose }) {
                         </Button>
                     ) : (
                         <div className="flex items-center gap-2">
+                            {csvExportItems.length > 0 && (
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={handleDownloadUnmatchedCsv}
+                                    className="gap-1.5 border-amber-300 text-amber-900 hover:bg-amber-50"
+                                >
+                                    <Download className="h-3.5 w-3.5" />
+                                    Unmatched CSV ({csvExportItems.length})
+                                </Button>
+                            )}
                             <Button
                                 variant="outline"
                                 size="sm"

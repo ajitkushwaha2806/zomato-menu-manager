@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { useDispatch } from "react-redux";
 import api from "@/lib/api/axios";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Loader2, TicketX, ListPlus } from "lucide-react";
+import { Loader2, TicketX, ListPlus, Trash2 } from "lucide-react";
 import TicketCard from "./TicketCard";
 import { addItem } from "@/store/slice/menuSlice";
 import { toast } from "sonner";
@@ -86,6 +86,28 @@ export default function SwiggyTicketsViewer({ resId }) {
     return () => { if (observerTarget.current) observer.unobserve(observerTarget.current); };
   }, [hasMore, loading, nextPageToken, fetchTickets]);
 
+  const handleRemovePhotosAction = () => {
+    const targetTickets = selectedTicketIds.size > 0
+      ? tickets.filter((t) => selectedTicketIds.has(t.ticket_id))
+      : tickets;
+
+    let removedCount = 0;
+    for (const ticket of targetTickets) {
+      if (ticket.ticket_status !== "REJECTED") continue;
+      const cardRef = cardRefs.current[ticket.ticket_id];
+      if (cardRef?.removeImage) {
+        cardRef.removeImage();
+        removedCount++;
+      }
+    }
+
+    if (removedCount > 0) {
+      toast.success(`Removed photos from ${removedCount} rejected item${removedCount !== 1 ? "s" : ""}. Click Queue to submit!`);
+    } else {
+      toast.info("No rejected items found.");
+    }
+  };
+
   const handleQueueAction = () => {
     setQueueing(true);
     let queued = 0;
@@ -144,6 +166,16 @@ export default function SwiggyTicketsViewer({ resId }) {
                 />
                 Select All
               </label>
+              <button
+                type="button"
+                onClick={handleRemovePhotosAction}
+                disabled={queueing || tickets.length === 0}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-red-50 text-red-700 border border-red-200 text-xs font-semibold rounded-lg shadow-xs hover:bg-red-100 transition-all active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+                title="Remove photos from selected (or all) rejected items before queueing"
+              >
+                <Trash2 size={13} />
+                {selectedTicketIds.size > 0 ? `Remove Photos (${selectedTicketIds.size})` : "Remove All Photos"}
+              </button>
               <button
                 onClick={handleQueueAction}
                 disabled={queueing}

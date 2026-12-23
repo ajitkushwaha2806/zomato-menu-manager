@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useMemo, useCallback, memo } from "react";
 import dynamic from "next/dynamic";
 import { useDispatch, useSelector } from "react-redux";
-import { ImageIcon, Loader2, CheckCircle2, XCircle, Sparkles, Trash2, Play, Database, Search, AlertCircle, Copy, RefreshCw, Cloud } from "lucide-react";
+import { ImageIcon, Loader2, CheckCircle2, XCircle, Sparkles, Trash2, Play, Database, Search, AlertCircle, Copy, RefreshCw, Cloud, FolderOpen } from "lucide-react";
 import { openImageSidebar } from "@/store/slice/menuSlice";
 import ZomatoImageDropzone from "../../shared/ZomatoImageDropzone";
 import useNotification from "@/store/hooks/useNotification";
@@ -17,6 +17,7 @@ import { GoogleOAuthProvider } from "@react-oauth/google";
 import { startMenuImagePrefetch, pausePrefetchQueue, prefetchDishOnHover } from "@/services/imageSearchCacheService";
 
 const GoogleDriveImportModal = dynamic(() => import("./GoogleDriveImportModal"), { ssr: false });
+const FolderImportModal = dynamic(() => import("./FolderImportModal"), { ssr: false });
 
 const ImageCard = memo(({ item, onClick, onDrop, isActive, activeResId, activePlatform }) => {
     const [imgLoadFailed, setImgLoadFailed] = useState(false);
@@ -386,6 +387,7 @@ export default function ImageEditor({ allItems, updateItem }) {
     const [similarityThreshold, setSimilarityThreshold] = useState(70);
 
     const [isDriveImportModalOpen, setIsDriveImportModalOpen] = useState(false);
+    const [isFolderImportModalOpen, setIsFolderImportModalOpen] = useState(false);
     const [imageFilter, setImageFilter] = useState("all"); // 'all' | 'missing' | 'has_image'
     const googleClientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
 
@@ -411,7 +413,10 @@ export default function ImageEditor({ allItems, updateItem }) {
         clearTimeout(removeConfirmTimer.current);
         setRemoveConfirm(false);
         allItems.forEach(item => {
-            updateItem({ itemId: item.id, updates: { media: [] } });
+            updateItem({
+                itemId: item.id,
+                updates: { media: [], imageUrl: "", image_url: "", image: null },
+            });
         });
         notify.success("All images removed.");
     };
@@ -1245,6 +1250,13 @@ export default function ImageEditor({ allItems, updateItem }) {
     };
 
     const handleDropImage = useCallback((itemId, mediaArray) => {
+        if (!Array.isArray(mediaArray) || mediaArray.length === 0) {
+            updateItem({
+                itemId,
+                updates: { media: [], imageUrl: "", image_url: "", image: null },
+            });
+            return;
+        }
         updateItem({ itemId, updates: { media: mediaArray } });
     }, [updateItem]);
 
@@ -1385,6 +1397,16 @@ export default function ImageEditor({ allItems, updateItem }) {
                                 >
                                     <Cloud className="mr-1.5 h-3.5 w-3.5 text-teal-600" />
                                     <span>Drive</span>
+                                </Button>
+                                <Button
+                                    variant="secondary"
+                                    onClick={() => setIsFolderImportModalOpen(true)}
+                                    disabled={isAutoApplying}
+                                    className="h-8 rounded-lg px-3 text-xs font-semibold bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 transition-colors shrink-0"
+                                    title="Match and upload images from a local folder"
+                                >
+                                    <FolderOpen className="mr-1.5 h-3.5 w-3.5 text-sky-600" />
+                                    <span>Folder</span>
                                 </Button>
                                 <Button
                                     variant="secondary"
@@ -1582,6 +1604,16 @@ export default function ImageEditor({ allItems, updateItem }) {
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
+
+            {/* Local Folder Import Modal */}
+            {isFolderImportModalOpen && (
+                <FolderImportModal
+                    isOpen={isFolderImportModalOpen}
+                    onClose={() => setIsFolderImportModalOpen(false)}
+                    allItems={allItems}
+                    updateItem={updateItem}
+                />
+            )}
 
             {/* Google Drive Import Modal */}
             {googleClientId && isDriveImportModalOpen ? (

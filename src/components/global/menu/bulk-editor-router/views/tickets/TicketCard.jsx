@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { format } from "date-fns";
 import {
   AlertCircle, CheckCircle2, Clock, AlertTriangle,
-  ChevronDown, ChevronUp, Plus, Trash2, ImageIcon, ArrowUp, ArrowDown
+  ChevronDown, ChevronUp, Plus, Trash2, ImageIcon, ArrowUp, ArrowDown, XCircle
 } from "lucide-react";
 import { openImageSidebar, clearTicketImageUpdate } from "@/store/slice/menuSlice";
 import { toast } from "sonner";
@@ -163,8 +163,8 @@ const TicketCard = forwardRef(function TicketCard({ ticket, isSelected, onToggle
               mediaId: item?.item?.image_id || null,
             }
           ] : [],
-          image_url: imageUrlState,
-          image_id: item?.item?.image_id || "",
+          image_url: imageUrlState || "",
+          image_id: imageUrlState ? (item?.item?.image_id || "") : "",
           meatTypes: null,
           onHold: false,
           holdComments: [],
@@ -183,6 +183,9 @@ const TicketCard = forwardRef(function TicketCard({ ticket, isSelected, onToggle
       };
     },
     getItemName: () => name,
+    removeImage: () => {
+      setImageUrlState("");
+    },
   }), [selectedSubCategoryId, name, price, description, isVegState, imageUrlState, variants, item, isUpdated]);
 
   // Variant helpers
@@ -294,6 +297,20 @@ const TicketCard = forwardRef(function TicketCard({ ticket, isSelected, onToggle
               >
                 <ImageIcon className="text-white" size={20} />
               </button>
+              {imageUrlState && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setImageUrlState("");
+                    toast.success("Photo removed from item.");
+                  }}
+                  className="absolute top-0.5 right-0.5 p-0.5 bg-red-600/90 hover:bg-red-700 text-white rounded-full shadow-sm z-10 cursor-pointer"
+                  title="Remove Photo"
+                >
+                  <XCircle size={13} />
+                </button>
+              )}
             </div>
 
             <div className="flex-1 min-w-0 space-y-2">

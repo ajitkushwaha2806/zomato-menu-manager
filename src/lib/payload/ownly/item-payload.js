@@ -184,15 +184,16 @@ export function buildOwnlyCreateItemPayload({
         body.foodType || body.is_veg || item.is_veg || raw.foodType || "veg"
     );
 
-    const imageUrl =
-        body.imageUrl ||
-        body.image_url ||
-        (Array.isArray(body.media) && body.media[0]?.url) ||
-        item.imageUrl ||
-        item.image_url ||
-        (Array.isArray(item.media) && item.media[0]?.url) ||
-        raw.imageUrl ||
-        "";
+    const imageUrl = isOwnlyImageRemoved(body)
+        ? ""
+        : (body.imageUrl ||
+            body.image_url ||
+            (Array.isArray(body.media) && body.media[0]?.url) ||
+            item.imageUrl ||
+            item.image_url ||
+            (Array.isArray(item.media) && item.media[0]?.url) ||
+            raw.imageUrl ||
+            "");
 
     const rawCatId = body.categoryId || body.category?.id || category?.id || item.categoryId || "";
     const isCatReal = rawCatId && !String(rawCatId).startsWith("temp") && !String(rawCatId).startsWith("cat-");
@@ -254,6 +255,16 @@ export function buildOwnlyCreateItemPayload({
     }
 
     return payload;
+}
+
+function isOwnlyImageRemoved(body = {}) {
+    return (
+        body.imageUrl === "" ||
+        body.imageUrl === null ||
+        body.image_url === "" ||
+        body.image_url === null ||
+        (Array.isArray(body.media) && body.media.length === 0 && !body.imageUrl && !body.image_url)
+    );
 }
 
 /**
@@ -375,11 +386,12 @@ export function buildOwnlyItemPreparePayload({
         raw.imageUrl ||
         null;
 
-    const draftImageUrl =
-        body.imageUrl ||
-        body.image_url ||
-        (Array.isArray(body.media) && body.media[0]?.url) ||
-        baselineImageUrl;
+    const draftImageUrl = isOwnlyImageRemoved(body)
+        ? null
+        : (body.imageUrl ||
+            body.image_url ||
+            (Array.isArray(body.media) && body.media[0]?.url) ||
+            baselineImageUrl);
 
     // 5. Stock / In-Stock
     const baselineInStock =
@@ -517,9 +529,13 @@ export function buildOwnlyItemAttributesPayload({
     }
 
     // Image URL
-    const imageUrl = body.imageUrl || body.image_url || (body.media && body.media[0]?.url) || currentItem.imageUrl || currentItem.image_url || (currentItem.media && currentItem.media[0]?.url);
-    if (imageUrl) {
-        itemUpdate.imageUrl = imageUrl;
+    if (isOwnlyImageRemoved(body)) {
+        itemUpdate.imageUrl = "";
+    } else {
+        const imageUrl = body.imageUrl || body.image_url || (body.media && body.media[0]?.url) || currentItem.imageUrl || currentItem.image_url || (currentItem.media && currentItem.media[0]?.url);
+        if (imageUrl) {
+            itemUpdate.imageUrl = imageUrl;
+        }
     }
 
     // Price & Markup Price
@@ -668,6 +684,10 @@ export function buildOwnlyUpdateItemPayload({
         subcategory,
         body,
     });
+
+    if (isOwnlyImageRemoved(body)) {
+        createPayload.imageUrl = "";
+    }
 
     return {
         itemId: String(itemId),
